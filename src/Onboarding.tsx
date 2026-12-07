@@ -5,13 +5,22 @@ import { Link } from 'react-router-dom'
 import santa from './assets/postal-santa.svg'
 import { Ornaments, PostalMark } from './PosterArt'
 import Snow from './Snow'
-import { dateLabel, money, type SantaEvent, type Wish } from './mock'
+import { dateLabel, money, type PublicEventInfo, type Unavailable, type Wish } from '../convex/santa'
 import Wishlist from './Wishlist'
 
 const slide = { duration: 0.62, ease: [0.76, 0, 0.24, 1] as const }
 
-export default function Onboarding({ event, join, initial = 0 }: {
-  event: SantaEvent; join: (name: string, wishes: Wish[]) => void; initial?: number
+export type JoinOutcome = { ok: true } | { ok: false; reason: Unavailable }
+
+const joinMessages: Record<Unavailable, string> = {
+  invalid: 'Приглашение не найдено. Проверь код целиком.',
+  closed: 'Регистрация уже закрыта. Если ты в игре — восстанови доступ.',
+  deleted: 'Событие больше недоступно. Уточни у организатора, есть ли новое приглашение.',
+  full: 'Все места заняты. Организатор может увеличить лимит.',
+}
+
+export default function Onboarding({ event, onJoin, initial = 0 }: {
+  event: PublicEventInfo; onJoin: (name: string, wishes: Wish[]) => Promise<JoinOutcome>; initial?: number
 }) {
   const [step, setStep] = useState(initial)
   const introducing = step === 1
@@ -20,6 +29,8 @@ export default function Onboarding({ event, join, initial = 0 }: {
   const [name, setName] = useState(initial === 2 ? 'Саша' : '')
   const [wishes, setWishes] = useState<Wish[]>([])
   const [error, setError] = useState(false)
+  const [joining, setJoining] = useState(false)
+  const [joinError, setJoinError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const start = useRef<HTMLButtonElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -66,6 +77,15 @@ export default function Onboarding({ event, join, initial = 0 }: {
     setError(false)
     setName(trimmed)
     goTo(2)
+  }
+
+  async function finishWishes(next: Wish[]) {
+    if (joining) return
+    setJoining(true)
+    setJoinError('')
+    const result = await onJoin(name, next)
+    setJoining(false)
+    if (!result.ok) setJoinError(joinMessages[result.reason])
   }
 
   return (
@@ -128,7 +148,7 @@ export default function Onboarding({ event, join, initial = 0 }: {
               <div><Gift size={18} aria-hidden="true" /><dt>Бюджет</dt><dd>до {money(event.budget)}</dd></div>
               <div><CalendarDays size={18} aria-hidden="true" /><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div>
             </dl>
-            <nav className="welcome-links" aria-label="Другие способы входа"><Link to="/recover">Восстановить доступ</Link><Link to="/admin">Организатору</Link></nav>
+            <nav className="welcome-links" aria-label="Другие способы входа"><Link to="/recover">Восстановить доступ</Link></nav>
             <span className="scene-number" aria-label="Сцена 1 из 3"><strong>01</strong><span />03</span>
           </footer>
         </div>
@@ -200,7 +220,8 @@ export default function Onboarding({ event, join, initial = 0 }: {
             <button type="button" className="back" onClick={() => goTo(1)}><ArrowLeft size={20} aria-hidden="true" /> Назад</button>
             <span className="edition">Зима 2026</span>
           </header>
-          <div className="scene-body"><Wishlist wishes={wishes} onChange={setWishes} onBack={() => goTo(1)} onFinish={next => join(name, next)} mode="join" scrollRef={wishHeading} /></div>
+          <div className="scene-body"><Wishlist wishes={wishes} onChange={setWishes} onBack={() => goTo(1)} onFinish={finishWishes} mode="join" scrollRef={wishHeading} /></div>
+          {joinError && <p className="form-error" role="alert">{joinError}</p>}
           <footer className="poster-footer"><span>Тайный Санта</span><span className="scene-number" aria-label="Сцена 3 из 3"><strong>03</strong><span />03</span></footer>
         </div>
       </motion.section>

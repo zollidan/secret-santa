@@ -5,13 +5,16 @@ import { Link } from 'react-router-dom'
 import { Ornaments, PostalMark } from './PosterArt'
 import { Action, CopyField, Scene, SceneHeading } from './SceneKit'
 import Snow from './Snow'
-import { countdown, dateLabel, eventStatus, money, recoveryUrl, type Participant, type SantaEvent } from './mock'
+import { countdown, dateLabel, eventStatus, money, type PublicEventInfo, type Wish } from '../convex/santa'
+import { recoveryUrl, type MyStatePerson } from './api'
 import { WishList } from './Wishlist'
+
+type Recipient = { name: string; wishes: Wish[] }
 
 const GiftCanvas = lazy(() => import('./RevealGift'))
 
-export function Waiting({ event, person, now, setNotifications }: {
-  event: SantaEvent; person: Participant; now: number; setNotifications: (enabled: boolean) => void
+export function Waiting({ event, person, now, key, setNotifications }: {
+  event: PublicEventInfo; person: MyStatePerson; now: number; key: string; setNotifications: (enabled: boolean) => void
 }) {
   const open = eventStatus(event, now) === 'REGISTRATION'
   const reduced = useReducedMotion()
@@ -44,15 +47,15 @@ export function Waiting({ event, person, now, setNotifications }: {
         <div>
           <h2 className="section-rule">{event.name}</h2>
           <p>{event.rules}</p>
-          <dl className="facts"><div><dt>Участники</dt><dd>{event.people.length} из {event.capacity}</dd></div><div><dt>Бюджет</dt><dd>{money(event.budget)}</dd></div><div><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div></dl>
+          <dl className="facts"><div><dt>Участники</dt><dd>{event.peopleCount} из {event.capacity}</dd></div><div><dt>Бюджет</dt><dd>{money(event.budget)}</dd></div><div><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div></dl>
         </div>
         <div>
-          <CopyField value={recoveryUrl(person)} label="Личная ссылка" />
+          <CopyField value={recoveryUrl(key)} label="Личная ссылка" />
           <div className="action-row">
             <Link to={`/play/${event.id}/wishes`} className="minor-action">Изменить желания</Link>
             <button type="button" className="minor-action" aria-pressed={person.notifications} onClick={() => setNotifications(!person.notifications)}><Bell size={17} />{person.notifications ? 'Напоминания включены' : 'Включить напоминания'}</button>
           </div>
-          <p className="fine-print">Настройка сохраняется в демо. Уведомления не отправляются.</p>
+          <p className="fine-print">Напоминания не отправляются — это просто метка в твоём списке.</p>
         </div>
       </div>
     </div>
@@ -85,7 +88,7 @@ function IllustratedGift({ opening }: { opening: boolean }) {
 }
 
 export function Reveal({ recipient, onShown, onFinish }: {
-  recipient: Participant; onShown: () => void; onFinish: () => void
+  recipient: Recipient; onShown: () => void; onFinish: () => void
 }) {
   const reduced = useReducedMotion()
   const [phase, setPhase] = useState<'idle' | 'opening' | 'shown'>('idle')
@@ -133,7 +136,7 @@ export function Reveal({ recipient, onShown, onFinish }: {
   </Scene>
 }
 
-function RecipientCard({ recipient, event }: { recipient: Participant; event: SantaEvent }) {
+function RecipientCard({ recipient, event }: { recipient: Recipient; event: PublicEventInfo }) {
   const reduced = useReducedMotion()
   function point(event: PointerEvent<HTMLElement>) {
     if (reduced) return
@@ -156,7 +159,7 @@ function RecipientCard({ recipient, event }: { recipient: Participant; event: Sa
 }
 
 export function Mission({ event, person, recipient, toggleReady, replay }: {
-  event: SantaEvent; person: Participant; recipient: Participant; toggleReady: () => void; replay: () => void
+  event: PublicEventInfo; person: MyStatePerson; recipient: Recipient; toggleReady: () => void; replay: () => void
 }) {
   const ready = person.status === 'GIFT_READY'
   return <Scene number="06" title="" tone="mission">
@@ -181,7 +184,7 @@ export function Mission({ event, person, recipient, toggleReady, replay }: {
   </Scene>
 }
 
-function downloadCard(name: string, event: SantaEvent) {
+function downloadCard(name: string, event: PublicEventInfo) {
   const canvas = document.createElement('canvas')
   canvas.width = 1080; canvas.height = 1350
   const ctx = canvas.getContext('2d')
@@ -213,7 +216,7 @@ function downloadCard(name: string, event: SantaEvent) {
   return true
 }
 
-export function Complete({ event, person }: { event: SantaEvent; person: Participant }) {
+export function Complete({ event, person }: { event: PublicEventInfo; person: MyStatePerson }) {
   const reduced = useReducedMotion()
   const [downloadError, setDownloadError] = useState(false)
   useEffect(() => {

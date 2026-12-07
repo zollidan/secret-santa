@@ -1,7 +1,7 @@
 import { ExternalLink, Gift, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
-import type { Wish } from './mock'
+import type { Wish } from '../convex/santa'
 import { Action, SceneHeading } from './SceneKit'
 
 const blank = { id: '', name: '', description: '', url: '', image: '' }

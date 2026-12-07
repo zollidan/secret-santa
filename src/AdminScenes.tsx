@@ -1,27 +1,38 @@
-import { CalendarDays, Gift, LockKeyhole, Plus, Users } from 'lucide-react'
-import { useId, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Component, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useMutation, useQuery } from 'convex/react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { CalendarDays, Gift, LockKeyhole, Users } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import { api } from '../convex/_generated/api'
+import type { Id } from '../convex/_generated/dataModel'
 import { Action, Confirm, CopyField, Scene, SceneHeading } from './SceneKit'
-import { adminCode, dateLabel, eventStatus, invitationUrl, money, type EventFields, type Prototype, type SantaEvent } from './mock'
+import { clearAdminToken, invitationUrl } from './api'
+import {
+  ADMIN_CODE, dateLabel, drawErrorMessages, money,
+  type AdminEventDetail, type EventFields, type PublicEventInfo,
+} from '../convex/santa'
 
 const stateLabels = { REGISTRATION: 'Регистрация открыта', LOCKED: 'Регистрация закрыта', DRAWN: 'Жеребьёвка прошла', COMPLETED: 'Обмен завершён' }
 
-export function AdminLogin({ login }: { login: () => void }) {
+export function AdminLogin({ onLogin }: { onLogin: (result: { ok: true; token: string } | { ok: false }) => void }) {
+  const login = useMutation(api.admin.login)
   const [code, setCode] = useState('')
   const [error, setError] = useState(false)
   return <Scene number="08" title="" tone="office" back={{ href: '/', label: 'К приглашению' }}>
     <div className="utility-layout">
       <SceneHeading title="Вход для организатора" eyebrow="Служебная почта" note="Создавай обмены, управляй списком участников и запускай жеребьёвку." />
-      <form className="letter-form form-grid" onSubmit={event => {
+      <form className="letter-form form-grid" onSubmit={async event => {
         event.preventDefault()
-        if (code.trim() === adminCode) login()
+        const result = await login({ code: code.trim() })
+        if (result.ok) onLogin(result)
         else setError(true)
       }}>
         <LockKeyhole size={30} aria-hidden="true" />
         <label htmlFor="admin-code">Код организатора</label>
-        <input id="admin-code" type="password" autoComplete="off" value={code} onChange={event => { setCode(event.target.value); setError(false) }} aria-invalid={error} aria-describedby="admin-code-hint" required />
-        <p id="admin-code-hint">Демо-код: <code>{adminCode}</code></p>
+        <input id="admin-code" type="password" autoComplete="off" value={code}
+          onChange={event => { setCode(event.target.value); setError(false) }}
+          aria-invalid={error} aria-describedby="admin-code-hint" required />
+        <p id="admin-code-hint">Демо-код: <code>{ADMIN_CODE}</code></p>
         {error && <p className="form-error" role="alert">Код не подошёл. Используй демо-код из подсказки.</p>}
         <Action type="submit">Войти</Action>
       </form>
@@ -29,16 +40,41 @@ export function AdminLogin({ login }: { login: () => void }) {
   </Scene>
 }
 
+/**
+ * Скрытый админ-маршрут: если токен протух или отозван, бэкенд отклоняет
+ * запросы — boundary возвращает форму входа. Кнопки в participant-UI нет.
+ */
+export class AdminGate extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    clearAdminToken()
+  }
+  render() {
+    if (this.state.failed) {
+      return <AdminLogin onLogin={result => {
+        if (result.ok) {
+          clearAdminToken()
+          this.setState({ failed: false })
+        }
+      }} />
+    }
+    return this.props.children
+  }
+}
+
 function localDate(value: number) {
   const date = new Date(value)
   return new Date(value - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-function EventForm({ event, save, now }: { event?: SantaEvent; save: (fields: EventFields) => boolean | void; now: number }) {
+function EventForm({ event, save, now }: { event?: PublicEventInfo; save: (fields: EventFields) => Promise<boolean>; now: number }) {
   const id = useId()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  function submit(e: FormEvent<HTMLFormElement>) {
+  async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
     const name = String(data.get('name')).trim()
@@ -52,10 +88,10 @@ function EventForm({ event, save, now }: { event?: SantaEvent; save: (fields: Ev
       : !Number.isFinite(deadline) || !Number.isFinite(exchange) || (!event && deadline <= now) ? 'Выбери будущий срок регистрации и дату обмена.'
         : exchange <= deadline ? 'Обмен должен пройти после окончания регистрации.'
           : !Number.isInteger(budget) || budget < 1 || budget > 1_000_000 ? 'Укажи бюджет от 1 до 1 000 000 ₽.'
-            : !Number.isInteger(capacity) || capacity < Math.max(2, event?.people.length ?? 0) || capacity > 100 ? 'Лимит должен быть от 2 до 100 и не меньше текущего числа участников.' : ''
+            : !Number.isInteger(capacity) || capacity < Math.max(2, event?.peopleCount ?? 0) || capacity > 100 ? 'Лимит должен быть от 2 до 100 и не меньше текущего числа участников.' : ''
     setError(problem)
     if (problem) return
-    if (save({ name, rules, deadline, exchange, budget, capacity }) !== false) setSaved(true)
+    if (await save({ name, rules, budget, deadline, exchange, capacity })) setSaved(true)
   }
   return <form className="letter-form form-grid event-form" onSubmit={submit} onChange={() => { setSaved(false); setError('') }}>
     <label htmlFor={`${id}-name`}>Название события</label>
@@ -64,7 +100,7 @@ function EventForm({ event, save, now }: { event?: SantaEvent; save: (fields: Ev
     <textarea id={`${id}-rules`} name="rules" defaultValue={event?.rules ?? ''} required rows={3} maxLength={850} placeholder="Как и где вы обменяетесь подарками?" />
     <div className="event-form-pair">
       <div><label htmlFor={`${id}-budget`}>Бюджет подарка, ₽</label><input id={`${id}-budget`} type="number" name="budget" defaultValue={event?.budget ?? 2000} required min={1} max={1_000_000} /></div>
-      <div><label htmlFor={`${id}-capacity`}>Максимум участников</label><input id={`${id}-capacity`} type="number" name="capacity" defaultValue={event?.capacity ?? 24} required min={Math.max(2, event?.people.length ?? 0)} max={100} /></div>
+      <div><label htmlFor={`${id}-capacity`}>Максимум участников</label><input id={`${id}-capacity`} type="number" name="capacity" defaultValue={event?.capacity ?? 24} required min={Math.max(2, event?.peopleCount ?? 0)} max={100} /></div>
     </div>
     <div className="event-form-pair event-dates">
       <div><label htmlFor={`${id}-deadline`}>Конец регистрации</label><input id={`${id}-deadline`} type="datetime-local" name="deadline" defaultValue={localDate(event?.deadline ?? (now + 3 * 86_400_000))} required /></div>
@@ -76,35 +112,91 @@ function EventForm({ event, save, now }: { event?: SantaEvent; save: (fields: Ev
   </form>
 }
 
-export function CreateEvent({ save, now }: { save: (fields: EventFields) => void; now: number }) {
+export function CreateEvent({ token, onSaved }: { token: string; onSaved: (eventId: string) => void }) {
+  const createEvent = useMutation(api.admin.createEvent)
+  const [now] = useState(() => Date.now())
   return <Scene number="09" title="" tone="office" back={{ href: '/admin', label: 'К обменам' }}>
     <div className="utility-layout create-layout">
       <SceneHeading title="Создать событие" eyebrow="Новый обмен" note="Назначь бюджет и даты. После создания появится ссылка, которую можно отправить участникам." />
-      <EventForm save={save} now={now} />
+      <EventForm now={now} save={async fields => {
+        const created = await createEvent({ token, fields })
+        if (!created.ok) return false
+        onSaved(created.eventId)
+        return true
+      }} />
     </div>
   </Scene>
 }
 
-export function Dashboard({ state, event, now, update, close, reopen, draw, complete, remove, logout, created }: {
-  state: Prototype; event: SantaEvent; now: number; update: (fields: EventFields) => boolean
-  close: () => void; reopen: () => void; draw: () => void; complete: () => void; remove: (id: string) => void
-  logout: () => void; created: boolean
+export function DashboardHost({ token, eventId, now }: { token: string; eventId: string; now: number }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const logout = useMutation(api.admin.logout)
+  const events = useQuery(api.admin.listEvents, { token })
+  const detail = useQuery(api.admin.eventDetail, { token, eventId: eventId as Id<'events'>, now })
+
+  if (detail === undefined || events === undefined) {
+    return <Scene number="10" title="" tone="office">
+      <div className="utility-layout"><SceneHeading title="Загружаем пульт…" note="Почта организатора в пути." /></div>
+    </Scene>
+  }
+  if (detail === null) {
+    return <Scene number="10" title="" tone="office" back={{ href: '/admin', label: 'К обменам' }}>
+      <div className="utility-layout"><SceneHeading title="Событие недоступно" note="Обмен удалён или больше не существует." /></div>
+    </Scene>
+  }
+  return <Dashboard detail={detail} events={events} token={token} now={now}
+    created={location.state?.created === true}
+    onLogout={async () => {
+      await logout({ token }).catch(() => undefined)
+      clearAdminToken()
+      navigate('/admin', { replace: true })
+    }} />
+}
+
+function Dashboard({ detail, events, token, now, created, onLogout }: {
+  detail: AdminEventDetail; events: { id: string; name: string }[]; token: string; now: number
+  created: boolean; onLogout: () => void
 }) {
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState('')
-  const status = eventStatus(event, now)
+  const [exclusionFrom, setExclusionFrom] = useState('')
+  const [exclusionTo, setExclusionTo] = useState('')
+  const [exclusionError, setExclusionError] = useState('')
+  const updateEvent = useMutation(api.admin.updateEvent)
+  const closeRegistration = useMutation(api.admin.closeRegistration)
+  const reopenRegistration = useMutation(api.admin.reopenRegistration)
+  const draw = useMutation(api.admin.draw)
+  const complete = useMutation(api.admin.complete)
+  const removeParticipant = useMutation(api.admin.removeParticipant)
+  const addExclusion = useMutation(api.admin.addExclusion)
+  const removeExclusion = useMutation(api.admin.removeExclusion)
+  const devCloseNow = useMutation(api.admin.devCloseNow)
+  const devAddTestPeople = useMutation(api.admin.devAddTestPeople)
+  const devResetDraw = useMutation(api.admin.devResetDraw)
+
+  const event = detail.event
+  const status = event.status
   const before = status === 'REGISTRATION' || status === 'LOCKED'
-  const revealed = event.people.filter(person => person.status !== 'JOINED').length
-  const ready = event.people.filter(person => person.status === 'GIFT_READY').length
-  const invite = invitationUrl(event)
+  const eventId = event.id as Id<'events'>
+  const invite = invitationUrl(event.invite)
+
   return <Scene number="10" title="" tone="office">
     <div className="admin-head">
       <SceneHeading title={event.name} eyebrow="Пульт организатора" note={stateLabels[status]} />
-      <div className="action-row"><Link className="minor-action" to="/admin/new"><Plus size={18} /> Новый обмен</Link><button type="button" className="minor-action" onClick={logout}>Выйти</button></div>
+      <div className="action-row">
+        <button type="button" className="minor-action" onClick={() => setEditing(!editing)}>Настройки</button>
+        {before && (status === 'REGISTRATION'
+          ? <button type="button" className="minor-action" onClick={() => { void closeRegistration({ token, eventId }) }}>Закрыть регистрацию</button>
+          : <button type="button" className="minor-action" onClick={() => { void reopenRegistration({ token, eventId }) }} disabled={event.deadline <= now}>Открыть регистрацию</button>)}
+        <button type="button" className="minor-action" onClick={onLogout}>Выйти</button>
+      </div>
     </div>
     {created && <p className="admin-notice" role="status">Событие создано. Приглашение готово.</p>}
-    {state.events.length > 1 && <nav className="event-tabs" aria-label="Обмены">{state.events.filter(item => !item.unavailable).map(item =>
-      <Link to={`/admin/events/${item.id}`} key={item.id} className="minor-action" aria-current={item.id === event.id ? 'page' : undefined}>{item.name}</Link>)}</nav>}
+    {events.length > 1 && <nav className="event-tabs" aria-label="Обмены">
+      {events.map(item => <a href={`/admin/events/${item.id}`} key={item.id} className="minor-action"
+        aria-current={item.id === event.id ? 'page' : undefined}>{item.name}</a>)}
+    </nav>}
     <div className="admin-layout">
       <div className="admin-event">
         <h2 className="section-rule">О событии</h2>
@@ -115,36 +207,96 @@ export function Dashboard({ state, event, now, update, close, reopen, draw, comp
           <div><dt>Конец регистрации</dt><dd>{dateLabel(event.deadline, true)}</dd></div>
         </dl>
         {before && <>
-          <div className="action-row">
-            <button type="button" className="minor-action" aria-expanded={editing} onClick={() => setEditing(!editing)}>Настройки события</button>
-            {status === 'REGISTRATION' ? <button className="minor-action" type="button" onClick={close}>Закрыть регистрацию</button>
-              : <button className="minor-action" type="button" onClick={reopen} disabled={event.deadline <= now}>Открыть регистрацию</button>}
-          </div>
-          {status === 'LOCKED' && event.deadline <= now && <p className="fine-print">Чтобы открыть регистрацию снова, продли срок в настройках.</p>}
-          {editing && <EventForm event={event} save={update} now={now} />}
+          {editing && <EventForm event={event} now={now} save={async fields => {
+            const updated = await updateEvent({ token, eventId, fields })
+            return updated.ok
+          }} />}
           <div className="admin-invite"><CopyField value={invite} label="Приглашение для участников" />
             <QRCodeSVG value={invite} size={104} marginSize={2} title="QR-код приглашения" />
           </div>
+          {detail.people.length >= 2 && <div className="admin-exclusions">
+            <h2 className="section-rule">Запретные пары</h2>
+            <p className="fine-print">Кто не может дарить кому: муж и жена, начальник и подчинённый и т.п.</p>
+            <form className="action-row" onSubmit={async formEvent => {
+              formEvent.preventDefault()
+              setExclusionError('')
+              if (!exclusionFrom || !exclusionTo || exclusionFrom === exclusionTo) {
+                setExclusionError('Выбери двух разных участников.')
+                return
+              }
+              const result = await addExclusion({ token, eventId, fromId: exclusionFrom as Id<'participants'>, toId: exclusionTo as Id<'participants'> })
+              if (!result.ok) setExclusionError(result.reason === 'duplicate' ? 'Такая пара уже запрещена.' : 'Не удалось добавить пару.')
+              else { setExclusionFrom(''); setExclusionTo('') }
+            }}>
+              <select aria-label="Даритель" value={exclusionFrom} onChange={field => setExclusionFrom(field.target.value)}>
+                <option value="">Кто</option>
+                {detail.people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+              </select>
+              <span>не дарит</span>
+              <select aria-label="Получатель" value={exclusionTo} onChange={field => setExclusionTo(field.target.value)}>
+                <option value="">Кому</option>
+                {detail.people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+              </select>
+              <button type="submit" className="minor-action">Запретить</button>
+            </form>
+            {exclusionError && <p className="form-error" role="alert">{exclusionError}</p>}
+            {detail.exclusions.length > 0 && <ul className="roster">
+              {detail.exclusions.map(exclusion => <li key={exclusion.id}>
+                <div><strong>{exclusion.fromName}</strong><p>не дарит <strong>{exclusion.toName}</strong></p></div>
+                <button type="button" className="minor-action" aria-label={`Снять запрет: ${exclusion.fromName} → ${exclusion.toName}`}
+                  onClick={() => { void removeExclusion({ token, eventId, exclusionId: exclusion.id as Id<'exclusions'> }) }}>Снять</button>
+              </li>)}
+            </ul>}
+          </div>}
+          <div className="admin-draw">
+            <Confirm title="Запустить жеребьёвку?" description="Регистрация закроется. Каждому участнику достанется один получатель. Результат нельзя пересчитать."
+              label="Запустить жеребьёвку" onConfirm={() => { void draw({ token, eventId }) }} disabled={detail.people.length < 2} />
+            {detail.people.length < 2 && <p className="fine-print">Для жеребьёвки нужны хотя бы два участника.</p>}
+          </div>
         </>}
-        {before && <div className="admin-draw">
-          <Confirm title="Запустить жеребьёвку?" description="Регистрация закроется. Каждому участнику достанется один получатель. Результат нельзя пересчитать."
-            label="Запустить жеребьёвку" onConfirm={draw} disabled={event.people.length < 2} />
-          {event.people.length < 2 && <p className="fine-print">Для жеребьёвки нужны хотя бы два участника.</p>}
-        </div>}
-        {status === 'DRAWN' && <Confirm title="Завершить обмен?" description="Участники увидят финальную открытку. Завершение нельзя отменить." label="Завершить событие" onConfirm={complete} />}
+        {detail.drawError && <p className="form-error" role="alert">{drawErrorMessages[detail.drawError as keyof typeof drawErrorMessages] ?? detail.drawError}</p>}
+        {status === 'DRAWN' && <Confirm title="Завершить обмен?" description="Участники увидят финальную открытку. Завершение нельзя отменить." label="Завершить событие" onConfirm={() => { void complete({ token, eventId }) }} />}
         {status === 'COMPLETED' && event.completedAt && <p>Обмен завершён {dateLabel(event.completedAt, true)}.</p>}
+        {(status === 'DRAWN' || status === 'COMPLETED') && <div className="admin-pairs">
+          <h2 className="section-rule">Кто кому</h2>
+          <ul className="roster">
+            {detail.pairs.map(pair => <li key={pair.giverId}>
+              <div><strong>{pair.giverName}</strong><p>дарит <strong>{pair.receiverName}</strong></p></div>
+            </li>)}
+          </ul>
+        </div>}
+        {import.meta.env.DEV && <div className="admin-dev">
+          <h2 className="section-rule">Симуляция (dev)</h2>
+          <p className="fine-print">Прогон полного продакшн-флоу без ожидания реальных дат.</p>
+          <div className="action-row">
+            {before && <button type="button" className="minor-action"
+              onClick={() => { void devCloseNow({ token, eventId }) }}>Счётчик закончился → жеребьёвка</button>}
+            {status === 'REGISTRATION' && <button type="button" className="minor-action"
+              onClick={() => { void devAddTestPeople({ token, eventId, count: 3 }) }}>+3 тестовых участника</button>}
+            {status === 'DRAWN' && <button type="button" className="minor-action"
+              onClick={() => { void devResetDraw({ token, eventId }) }}>Перезапуск жеребьёвки</button>}
+          </div>
+        </div>}
       </div>
       <div className="admin-people">
-        <h2 className="section-rule"><Users size={20} aria-hidden="true" /> Участники <span>{event.people.length} / {event.capacity}</span></h2>
-        {!before && <dl className="facts progress-facts"><div><dt>Узнали получателя</dt><dd>{revealed} / {event.people.length}</dd></div><div><dt>Подготовили подарок</dt><dd>{ready} / {event.people.length}</dd></div></dl>}
-        {event.people.length ? <ul className="roster">
-          {event.people.map(person => <li key={person.id}>
-            <div><strong>{person.name}</strong><p>{before ? (person.wishes.length ? `Желаний: ${person.wishes.length}` : 'Список пуст')
-              : person.status === 'GIFT_READY' ? 'Подарок готов' : person.status === 'RECIPIENT_REVEALED' ? 'Имя открыто' : 'Имя ещё не открыто'}</p></div>
-            {before && (removing === person.id ? <div className="action-row">
-              <button type="button" className="minor-action" onClick={() => { remove(person.id); setRemoving('') }}>Подтвердить</button>
-              <button type="button" className="minor-action" onClick={() => setRemoving('')}>Отмена</button>
-            </div> : <button type="button" className="minor-action" aria-label={`Удалить: ${person.name}`} onClick={() => setRemoving(person.id)}>Удалить</button>)}
+        <h2 className="section-rule"><Users size={20} aria-hidden="true" /> Участники <span>{event.peopleCount} / {event.capacity}</span></h2>
+        {!before && <dl className="facts progress-facts">
+          <div><dt>Узнали получателя</dt><dd>{detail.progress.revealed} / {detail.people.length}</dd></div>
+          <div><dt>Подготовили подарок</dt><dd>{detail.progress.ready} / {detail.people.length}</dd></div>
+        </dl>}
+        {detail.people.length ? <ul className="roster">
+          {detail.people.map(person => <li key={person.id}>
+            <div><strong>{person.name}</strong><p>{before
+              ? (person.wishes.length ? `Желаний: ${person.wishes.length}` : 'Список пуст')
+              : person.status === 'GIFT_READY' ? 'Подарок готов'
+                : person.status === 'RECIPIENT_REVEALED' ? 'Имя открыто' : 'Имя ещё не открыто'}</p></div>
+            {before && (removing === person.id
+              ? <div className="action-row">
+                <button type="button" className="minor-action"
+                  onClick={() => { void removeParticipant({ token, eventId, participantId: person.id as Id<'participants'> }); setRemoving('') }}>Подтвердить</button>
+                <button type="button" className="minor-action" onClick={() => setRemoving('')}>Отмена</button>
+              </div>
+              : <button type="button" className="minor-action" aria-label={`Удалить: ${person.name}`} onClick={() => setRemoving(person.id)}>Удалить</button>)}
           </li>)}
         </ul> : <p className="wish-empty">Пока никого нет. Поделись приглашением, чтобы начать собирать участников.</p>}
       </div>

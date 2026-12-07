@@ -2,17 +2,17 @@ import { KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Action, Scene, SceneHeading } from './SceneKit'
-import type { Unavailable } from './mock'
+import type { Unavailable } from '../convex/santa'
 
-export function Recover({ initialKey, recover }: { initialKey: string; recover: (key: string) => 'invalid' | 'expired' | void }) {
+export function Recover({ initialKey, recover }: { initialKey: string; recover: (key: string) => Promise<'invalid' | 'expired' | void> }) {
   const [value, setValue] = useState(initialKey)
   const [reason, setReason] = useState<'invalid' | 'expired'>()
   return <Scene number="11" title="" tone="mission" back={{ label: 'К приглашению', href: '/' }}>
     <div className="utility-layout">
       <SceneHeading title="Вернуться в игру" eyebrow="Восстановление доступа" note="Введи личный ключ из ссылки, которую сохранил после регистрации." />
-      <form className="letter-form form-grid" noValidate onSubmit={event => {
+      <form className="letter-form form-grid" noValidate onSubmit={async event => {
         event.preventDefault()
-        setReason(recover(value) || undefined)
+        setReason((await recover(value)) || undefined)
       }}>
         <KeyRound size={32} aria-hidden="true" />
         <label htmlFor="recovery-key">Личный ключ</label>

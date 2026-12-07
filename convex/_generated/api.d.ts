@@ -8,13 +8,19 @@
  * @module
  */
 
+import type * as admin from "../admin";
+import type * as events from "../events";
+
 import type {
   ApiFromModules,
   FilterApi,
   FunctionReference,
 } from "convex/server";
 
-declare const fullApi: ApiFromModules<{}>;
+declare const fullApi: ApiFromModules<{
+  admin: typeof admin;
+  events: typeof events;
+}>;
 
 /**
  * A utility for referencing Convex functions in your app's public API.
