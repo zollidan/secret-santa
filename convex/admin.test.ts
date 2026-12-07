@@ -1,11 +1,11 @@
-﻿/**
+/**
  * Интеграционные тесты админ-маршрута (пункт 4 спецификации):
  * скрытый маршрут без токена запрещён, организатор видит «кто кому выпал»,
  * управляет этапами и использует dev-симуляцию полного продакшн-процесса.
  */
 import { describe, expect, it } from 'vitest'
 import { api } from './_generated/api'
-import { ADMIN_CODE, adminToken, createTest, seedEvent, type TestApp } from './testHelpers'
+import { ADMIN_CODE, adminToken, createTest, seedEvent, type TestApp } from './testHelpers.test-helper'
 
 async function peopleOf(t: TestApp, eventId: string) {
   return t.run(ctx =>
@@ -124,10 +124,10 @@ describe('этапы события', () => {
     const t = createTest()
     const { token, eventId } = await seedEvent(t)
     expect(await t.mutation(api.admin.closeRegistration, { token, eventId })).toEqual({ ok: true })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.status).toBe('LOCKED')
     expect(await t.mutation(api.admin.reopenRegistration, { token, eventId })).toEqual({ ok: true })
-    const reopened = await t.run(ctx => ctx.db.get(eventId as never))
+    const reopened = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(reopened?.status).toBe('REGISTRATION')
   })
 
@@ -136,7 +136,7 @@ describe('этапы события', () => {
     const { token, eventId } = await seedEvent(t, { people: 1 })
     const result = await t.mutation(api.admin.draw, { token, eventId })
     expect(result).toEqual({ ok: false, error: 'too-few' })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.drawError).toBe('too-few')
     expect(event?.status).toBe('LOCKED')
   })
@@ -158,7 +158,7 @@ describe('этапы события', () => {
     expect(await t.mutation(api.admin.complete, { token, eventId })).toEqual({ ok: false })
     await t.mutation(api.admin.draw, { token, eventId })
     expect(await t.mutation(api.admin.complete, { token, eventId })).toEqual({ ok: true })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.status).toBe('COMPLETED')
     expect(event?.completedAt).toBeTypeOf('number')
   })
@@ -169,7 +169,7 @@ describe('этапы события', () => {
     const people = await peopleOf(t, eventId)
     const removed = await t.mutation(api.admin.removeParticipant, { token, eventId, participantId: people[0]._id })
     expect(removed).toEqual({ ok: true })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.peopleCount).toBe(2)
     expect(keys).toHaveLength(3)
 
@@ -245,7 +245,7 @@ describe('dev-симуляция полного продакшн-процесс�
     const { token, eventId } = await seedEvent(t, { people: 4 })
     const result = await t.mutation(api.admin.devCloseNow, { token, eventId })
     expect(result).toEqual({ ok: true, drawn: true })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.status).toBe('DRAWN')
     expect(event?.deadline).toBeLessThan(Date.now())
     const detail = await t.query(api.admin.eventDetail, { token, eventId, now: Date.now() })
@@ -271,7 +271,7 @@ describe('dev-симуляция полного продакшн-процесс�
     const { token, eventId } = await seedEvent(t)
     const result = await t.mutation(api.admin.devAddTestPeople, { token, eventId, count: 3 })
     expect(result).toEqual({ ok: true, count: 3 })
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.peopleCount).toBe(3)
     expect(await t.mutation(api.admin.devAddTestPeople, { token, eventId, count: 3 })).toEqual({ ok: true, count: 3 })
 

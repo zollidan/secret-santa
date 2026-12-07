@@ -3,6 +3,7 @@ import { convexTest } from 'convex-test'
 import { api } from './_generated/api'
 import schema from './schema'
 
+// The extra suffix keeps this Vitest-only module out of Convex's deployment entry points.
 const modules = import.meta.glob('./**/*.ts')
 
 export function createTest() {

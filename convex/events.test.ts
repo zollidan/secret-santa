@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Интеграционные тесты participant-потока на convex-test (in-memory backend).
  * Пункты 2 и 3 спецификации: флоу с счётчиком, жеребьёвка по дедлайну,
  * работа функций после определения Санты, приватность, восстановление.
@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { api, internal } from './_generated/api'
 import { validateAssignment } from './santa'
-import { createTest, seedEvent, DAY, type TestApp } from './testHelpers'
+import { createTest, seedEvent, DAY, type TestApp } from './testHelpers.test-helper'
 
 async function pairsOf(t: TestApp, eventId: string) {
   return t.run(ctx =>
@@ -36,7 +36,7 @@ async function expectValidDraw(t: TestApp, eventId: string) {
 }
 
 async function eventStatusOf(t: TestApp, eventId: string) {
-  const event = await t.run(ctx => ctx.db.get(eventId as never))
+  const event = await t.run(ctx => ctx.db.get('events', eventId as never))
   return event?.status
 }
 
@@ -115,7 +115,7 @@ describe('флоу: счётчик закончился → жеребьёвка
     await t.mutation(internal.events.processDeadlines, { now: Date.now() })
     expect(await eventStatusOf(t, eventId)).toBe('LOCKED')
     expect(await pairsOf(t, eventId)).toHaveLength(0)
-    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    const event = await t.run(ctx => ctx.db.get('events', eventId as never))
     expect(event?.drawError).toBe('too-few')
   })
 

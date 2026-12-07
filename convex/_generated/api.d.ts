@@ -8,8 +8,10 @@
  * @module
  */
 
-import type * as admin from "../admin";
-import type * as events from "../events";
+import type * as admin from "../admin.js";
+import type * as crons from "../crons.js";
+import type * as events from "../events.js";
+import type * as santa from "../santa.js";
 
 import type {
   ApiFromModules,
@@ -19,7 +21,9 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
+  crons: typeof crons;
   events: typeof events;
+  santa: typeof santa;
 }>;
 
 /**
