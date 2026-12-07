@@ -8,7 +8,7 @@ import type { Id } from '../convex/_generated/dataModel'
 import { Action, Confirm, CopyField, Scene, SceneHeading } from './SceneKit'
 import { clearAdminToken, invitationUrl } from './api'
 import {
-  ADMIN_CODE, dateLabel, drawErrorMessages, money,
+  ADMIN_CODE, dateLabel, drawErrorMessages, eventStatus, money,
   type AdminEventDetail, type EventFields, type PublicEventInfo,
 } from '../convex/santa'
 
@@ -133,7 +133,10 @@ export function DashboardHost({ token, eventId, now }: { token: string; eventId:
   const location = useLocation()
   const logout = useMutation(api.admin.logout)
   const events = useQuery(api.admin.listEvents, { token })
-  const detail = useQuery(api.admin.eventDetail, { token, eventId: eventId as Id<'events'>, now })
+  // Keep the subscription stable while the UI clock ticks. Replacing the query
+  // every second briefly returns undefined and unmounts the entire dashboard.
+  const [queryNow] = useState(Date.now)
+  const detail = useQuery(api.admin.eventDetail, { token, eventId: eventId as Id<'events'>, now: queryNow })
 
   if (detail === undefined || events === undefined) {
     return <Scene number="10" title="" tone="office">
@@ -145,7 +148,11 @@ export function DashboardHost({ token, eventId, now }: { token: string; eventId:
       <div className="utility-layout"><SceneHeading title="Событие недоступно" note="Обмен удалён или больше не существует." /></div>
     </Scene>
   }
-  return <Dashboard detail={detail} events={events} token={token} now={now}
+  const currentDetail = {
+    ...detail,
+    event: { ...detail.event, status: eventStatus(detail.event, now) },
+  }
+  return <Dashboard detail={currentDetail} events={events} token={token} now={now}
     created={location.state?.created === true}
     onLogout={async () => {
       await logout({ token }).catch(() => undefined)

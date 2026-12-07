@@ -12,7 +12,7 @@ import Wishlist from './Wishlist'
 import {
   getAdminToken, getParticipantKey, setAdminToken, setParticipantKey, convex,
 } from './api'
-import type { Unavailable } from '../convex/santa'
+import { eventStatus, type Unavailable } from '../convex/santa'
 import './App.css'
 import './Scenes.css'
 
@@ -60,9 +60,11 @@ function Landing() {
 function JoinArea({ invite, now }: { invite: string; now: number }) {
   const navigate = useNavigate()
   const join = useMutation(api.events.join)
-  const result = useQuery(api.events.getByInvite, { invite, now })
+  const [queryNow] = useState(Date.now)
+  const result = useQuery(api.events.getByInvite, { invite, now: queryNow })
   if (result === undefined) return <LoadingScene />
   if (result.kind === 'unavailable') return <UnavailableScene reason={result.reason} />
+  if (result.event.deadline <= now) return <UnavailableScene reason="closed" />
   return <Onboarding event={result.event} onJoin={async (name, wishes) => {
     const joined = await join({ invite, name, wishes, now: Date.now() })
     if (joined.ok) {
@@ -78,11 +80,12 @@ function PlayArea({ eventId, edit, now }: { eventId: string; edit: boolean; now:
   const navigate = useNavigate()
   const key = getParticipantKey(eventId)
   const [presenting, setPresenting] = useState(false)
+  const [queryNow] = useState(Date.now)
   const reveal = useMutation(api.events.reveal)
   const setReady = useMutation(api.events.setReady)
   const setNotifications = useMutation(api.events.setNotifications)
   const updateWishes = useMutation(api.events.updateWishes)
-  const state = useQuery(api.events.myState, key ? { eventId: eventId as Id<'events'>, key, now } : 'skip')
+  const state = useQuery(api.events.myState, key ? { eventId: eventId as Id<'events'>, key, now: queryNow } : 'skip')
 
   const previous = useRef(`${eventId}-${edit}`)
   useEffect(() => {
@@ -98,7 +101,8 @@ function PlayArea({ eventId, edit, now }: { eventId: string; edit: boolean; now:
   if (state.kind === 'invalid') return <KeyRequired />
   if (state.kind === 'unavailable') return <UnavailableScene reason={state.reason} />
 
-  const { event, person, recipient } = state
+  const { person, recipient } = state
+  const event = { ...state.event, status: eventStatus(state.event, now) }
   if (event.status === 'COMPLETED') return <Complete event={event} person={person} />
   if (edit) return <Scene number="03" title="" tone="letter" back={{ href: `/play/${eventId}`, label: 'Назад' }}>
     <Wishlist mode="edit" wishes={person.wishes}
