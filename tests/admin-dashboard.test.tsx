@@ -28,6 +28,7 @@ it('keeps the dashboard and its form mounted as the clock advances', () => {
 
   const view = (time: number) => <MemoryRouter><DashboardHost token="token" eventId={event.id} now={time} /></MemoryRouter>
   const { rerender } = render(view(now))
+  expect(screen.getByRole('link', { name: 'Создать событие' }).getAttribute('href')).toBe('/admin/new')
   fireEvent.click(screen.getByRole('button', { name: 'Настройки' }))
   const name = screen.getByLabelText('Название события') as HTMLInputElement
   fireEvent.change(name, { target: { value: 'Несохранённое название' } })

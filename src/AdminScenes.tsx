@@ -192,6 +192,7 @@ function Dashboard({ detail, events, token, now, created, onLogout }: {
     <div className="admin-head">
       <SceneHeading title={event.name} eyebrow="Пульт организатора" note={stateLabels[status]} />
       <div className="action-row">
+        <a href="/admin/new" className="minor-action">Создать событие</a>
         <button type="button" className="minor-action" onClick={() => setEditing(!editing)}>Настройки</button>
         {before && (status === 'REGISTRATION'
           ? <button type="button" className="minor-action" onClick={() => { void closeRegistration({ token, eventId }) }}>Закрыть регистрацию</button>
