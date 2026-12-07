@@ -217,8 +217,9 @@ function PrototypeApp() {
 }
 
 export default function App() {
-  if (!convex) return <SetupScene />
-  return <ConvexProvider client={convex}>
-    <BrowserRouter><PrototypeApp /></BrowserRouter>
-  </ConvexProvider>
+  return <BrowserRouter>
+    {convex
+      ? <ConvexProvider client={convex}><PrototypeApp /></ConvexProvider>
+      : <SetupScene />}
+  </BrowserRouter>
 }

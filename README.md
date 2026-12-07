@@ -1,5 +1,16 @@
 # React + TypeScript + Vite
 
+## Testing
+
+Run `bun --bun run test` for backend and frontend unit tests and
+`bun --bun run lint` for linting. For the browser regression tests, first
+build without `VITE_CONVEX_URL` (and without a populated `.env.local`) using
+`bun --bun run build`, then run `bun --bun run test:e2e`. The browser tests
+use the production build for the missing-configuration case and a separate
+Vite server with a placeholder Convex URL for configured routes; they do not
+test a live backend. Install Playwright's Chromium if needed, or set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an installed Chromium-compatible browser.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:
