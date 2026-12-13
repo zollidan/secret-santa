@@ -1,40 +1,70 @@
 {
-  "mcp": {
-    "motion": {
-      "type": "remote",
-      "url": "https://mcp.motion.dev",
-      "enabled": true
-    }
-  },
-
   "$schema": "https://opencode.ai/config.json",
   "providers": {
-    "llamacpp": {
-      "name": "Local llama.cpp",
+    "strata": {
+      "name": "Strata Local",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "http://127.0.0.1:8080/v1",
+        "baseURL": "http://127.0.0.1:8185/v1",
         "headerTimeout": 600000,
         "chunkTimeout": 600000
       },
       "models": {
-        "qwen4-gsq": {
-          "name": "Qwen4 35B GSQ-RCO",
+        "qwen4": {
+          "name": "Qwen4 35B GSQ-RCO — Vision 256K",
+          "modelID": "qwen4-35b-a3b-gsq-rco-iq3_xxs",
           "capabilities": {
             "tools": true,
-            "input": [
-              "text"
-            ],
-            "output": [
-              "text"
-            ]
+            "reasoning": {
+              "supported": true,
+              "effort": ["low", "high", "xhigh"]
+            },
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "compatibility": {
+            "reasoningField": "reasoning_content"
           },
           "limit": {
             "context": 262144,
-            "output": 32768
+            "input": 245760,
+            "output": 16384
+          },
+          "body": {
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "top_k": 20,
+            "reasoning_effort": "low",
+            "reasoning_budget_tokens": 2048
           }
         }
       }
     }
+  },
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "bunx",
+          "-y",
+          "@playwright/mcp@latest",
+          "--headless",
+          "--isolated",
+          "--caps=vision",
+          "--image-responses=allow",
+          "--viewport-size=1440x900"
+        ],
+        "codemode": false
+      }
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "background": false,
+    "keep": {
+      "tokens": 16000
+    },
+    "buffer": "15%"
   }
 }

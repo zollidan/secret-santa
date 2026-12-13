@@ -23,7 +23,7 @@ export function Scene({ number, title, tone, eyebrow, back, children, decoration
         {title ? <div className="scene-body"><SceneHeading id={heading} title={title} eyebrow={eyebrow} />{children}</div> : <div className="scene-body">{children}</div>}
         <footer className="poster-footer scene-bottom">
           <span>Тайный Санта</span>
-          <span className="scene-number" aria-label={`Сцена ${number}`}><strong>{number}</strong>{participantChapter && <><span />07</>}</span>
+          <span className="scene-number" aria-label={`Сцена ${number}`}><strong>{number}</strong>{participantChapter && 'из 07'}</span>
         </footer>
       </div>
     </main>

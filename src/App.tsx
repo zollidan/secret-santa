@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, ConvexProvider } from 'convex/react'
+import { useReducedMotion } from 'motion/react'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
 import { BrowserRouter, Link, useLocation, useNavigate } from 'react-router-dom'
@@ -8,6 +9,9 @@ import { AdminGate, AdminLogin, CreateEvent, DashboardHost } from './AdminScenes
 import Onboarding from './Onboarding'
 import { Complete, Mission, MissingAssignment, Reveal, Waiting } from './ParticipantScenes'
 import { Action, Scene, SceneHeading } from './SceneKit'
+import { Ornaments } from './PosterArt'
+import Snow from './Snow'
+import santa from './assets/postal-santa.svg'
 import Wishlist from './Wishlist'
 import {
   getAdminToken, getParticipantKey, setAdminToken, setParticipantKey, convex,
@@ -39,10 +43,16 @@ function SetupScene() {
 function Landing() {
   const navigate = useNavigate()
   const [code, setCode] = useState('')
-  return <Scene number="01" title="" tone="frost">
-    <div className="utility-layout">
-      <SceneHeading title="Тайный Санта" eyebrow="Вход по приглашению" note="Введи код приглашения от организатора обмена." />
-      <form className="letter-form form-grid" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+  const still = !!useReducedMotion()
+  return <Scene number="01" title="" tone="welcome" decoration={<Snow active still={still} />}>
+    <div className="landing-layout">
+      <div className="welcome-art">
+        <div className="year-shadow" aria-hidden="true">2026</div>
+        <h1 className="welcome-title">Тайный Санта</h1>
+        <Ornaments />
+        <div className="santa"><img src={santa} alt="" width="480" height="465" fetchPriority="high" /></div>
+      </div>
+      <form className="letter-form form-grid landing-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
         const value = code.trim()
         if (value) navigate(`/join/${encodeURIComponent(value)}`)
@@ -80,6 +90,7 @@ function PlayArea({ eventId, edit, now }: { eventId: string; edit: boolean; now:
   const navigate = useNavigate()
   const key = getParticipantKey(eventId)
   const [presenting, setPresenting] = useState(false)
+  const [seen, setSeen] = useState(false)
   const [queryNow] = useState(Date.now)
   const reveal = useMutation(api.events.reveal)
   const setReady = useMutation(api.events.setReady)
@@ -105,20 +116,19 @@ function PlayArea({ eventId, edit, now }: { eventId: string; edit: boolean; now:
   const event = { ...state.event, status: eventStatus(state.event, now) }
   if (event.status === 'COMPLETED') return <Complete event={event} person={person} />
   if (edit) return <Scene number="03" title="" tone="letter" back={{ href: `/play/${eventId}`, label: 'Назад' }}>
-    <Wishlist mode="edit" wishes={person.wishes}
+    <Wishlist mode="edit" wishes={person.wishes} budget={event.budget}
       onChange={wishes => { void updateWishes({ eventId: eventId as Id<'events'>, key, wishes }); return true }}
-      onFinish={() => navigate(`/play/${eventId}`)}
-      onBack={() => navigate(`/play/${eventId}`)} />
+      onFinish={() => navigate(`/play/${eventId}`)} />
   </Scene>
   if (event.status === 'REGISTRATION' || event.status === 'LOCKED') {
-    return <Waiting event={event} person={person} now={now} key={key}
+    return <Waiting event={event} person={person} now={now} participantKey={key}
       setNotifications={enabled => { void setNotifications({ eventId: eventId as Id<'events'>, key, enabled }) }} />
   }
   if (!recipient) return <MissingAssignment />
-  if (presenting || person.status === 'JOINED') {
+  if (presenting || person.status === 'JOINED' || seen) {
     return <Reveal recipient={recipient}
-      onShown={() => { void reveal({ eventId: eventId as Id<'events'>, key }) }}
-      onFinish={() => setPresenting(false)} />
+      onShown={() => { void reveal({ eventId: eventId as Id<'events'>, key }); setSeen(true) }}
+      onFinish={() => { setPresenting(false); setSeen(false) }} />
   }
   return <Mission event={event} person={person} recipient={recipient}
     toggleReady={() => { void setReady({ eventId: eventId as Id<'events'>, key }) }}

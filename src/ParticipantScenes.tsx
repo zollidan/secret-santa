@@ -2,7 +2,7 @@ import { Bell, Check, Download, Gift, RotateCcw, Snowflake } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Component, lazy, Suspense, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Ornaments, PostalMark } from './PosterArt'
+import { CelebrationPrint, Ornaments, PostalMark } from './PosterArt'
 import { Action, CopyField, Scene, SceneHeading } from './SceneKit'
 import Snow from './Snow'
 import { countdown, dateLabel, eventStatus, money, type PublicEventInfo, type Wish } from '../convex/santa'
@@ -13,8 +13,8 @@ type Recipient = { name: string; wishes: Wish[] }
 
 const GiftCanvas = lazy(() => import('./RevealGift'))
 
-export function Waiting({ event, person, now, key, setNotifications }: {
-  event: PublicEventInfo; person: MyStatePerson; now: number; key: string; setNotifications: (enabled: boolean) => void
+export function Waiting({ event, person, now, participantKey, setNotifications }: {
+  event: PublicEventInfo; person: MyStatePerson; now: number; participantKey: string; setNotifications: (enabled: boolean) => void
 }) {
   const open = eventStatus(event, now) === 'REGISTRATION'
   const reduced = useReducedMotion()
@@ -50,7 +50,7 @@ export function Waiting({ event, person, now, key, setNotifications }: {
           <dl className="facts"><div><dt>Участники</dt><dd>{event.peopleCount} из {event.capacity}</dd></div><div><dt>Бюджет</dt><dd>{money(event.budget)}</dd></div><div><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div></dl>
         </div>
         <div>
-          <CopyField value={recoveryUrl(key)} label="Личная ссылка" />
+          <CopyField value={recoveryUrl(participantKey)} label="Личная ссылка" />
           <div className="action-row">
             <Link to={`/play/${event.id}/wishes`} className="minor-action">Изменить желания</Link>
             <button type="button" className="minor-action" aria-pressed={person.notifications} onClick={() => setNotifications(!person.notifications)}><Bell size={17} />{person.notifications ? 'Напоминания включены' : 'Включить напоминания'}</button>
@@ -123,6 +123,7 @@ export function Reveal({ recipient, onShown, onFinish }: {
         </Suspense></GraphicsFallback></div>}
         {phase !== 'idle' && !reduced && <div className="reveal-sparks" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ rotate: `${i * 30}deg`, animationDelay: `${.51 + i % 3 * .04}s` }}>✦</i>)}</div>}
         {phase === 'idle' && <button className="gift-hit" type="button" aria-label="Открыть коробку" onClick={() => reduced ? show() : setPhase('opening')} />}
+        {phase === 'idle' && <p className="gift-hint" aria-hidden="true">нажми на коробку</p>}
       </div>
       {phase === 'shown' ? <div className="reveal-result" tabIndex={-1} ref={heading} aria-label={`Получатель: ${recipient.name}`}>
         <motion.p initial={reduced ? false : { opacity: 0, y: 25, scale: .88 }} animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -238,7 +239,7 @@ export function Complete({ event, person }: { event: PublicEventInfo; person: My
   }, [event.id, person.id, reduced])
   return <Scene number="07" title="" tone="celebrate">
     <div className="celebration-stage">
-      <div className="celebration-print" aria-hidden="true"><PostalMark /></div>
+      <div className="celebration-print" aria-hidden="true"><CelebrationPrint /></div>
       <div className="celebration-copy">
         <motion.div initial={reduced ? false : { opacity: 0, y: 22 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .52 }}>
           <SceneHeading title="Миссия выполнена!" eyebrow="Последняя печать" />

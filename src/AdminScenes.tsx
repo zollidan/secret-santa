@@ -70,28 +70,35 @@ function localDate(value: number) {
   return new Date(value - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
+function dateNote(value: string) {
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) ? dateLabel(ms, true) : ''
+}
+
 function EventForm({ event, save, now }: { event?: PublicEventInfo; save: (fields: EventFields) => Promise<boolean>; now: number }) {
   const id = useId()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [deadline, setDeadline] = useState(() => localDate(event?.deadline ?? (now + 3 * 86_400_000)))
+  const [exchange, setExchange] = useState(() => localDate(event?.exchange ?? (now + 7 * 86_400_000)))
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
     const name = String(data.get('name')).trim()
     const rules = String(data.get('rules')).trim()
-    const deadline = new Date(String(data.get('deadline'))).getTime()
-    const exchange = new Date(String(data.get('exchange'))).getTime()
+    const deadlineMs = new Date(deadline).getTime()
+    const exchangeMs = new Date(exchange).getTime()
     const budget = Number(data.get('budget'))
     const capacity = Number(data.get('capacity'))
     setSaved(false)
     const problem = !name || !rules ? 'Укажи название и правила обмена.'
-      : !Number.isFinite(deadline) || !Number.isFinite(exchange) || (!event && deadline <= now) ? 'Выбери будущий срок регистрации и дату обмена.'
-        : exchange <= deadline ? 'Обмен должен пройти после окончания регистрации.'
+      : !Number.isFinite(deadlineMs) || !Number.isFinite(exchangeMs) || (!event && deadlineMs <= now) ? 'Выбери будущий срок регистрации и дату обмена.'
+        : exchangeMs <= deadlineMs ? 'Обмен должен пройти после окончания регистрации.'
           : !Number.isInteger(budget) || budget < 1 || budget > 1_000_000 ? 'Укажи бюджет от 1 до 1 000 000 ₽.'
             : !Number.isInteger(capacity) || capacity < Math.max(2, event?.peopleCount ?? 0) || capacity > 100 ? 'Лимит должен быть от 2 до 100 и не меньше текущего числа участников.' : ''
     setError(problem)
     if (problem) return
-    if (await save({ name, rules, budget, deadline, exchange, capacity })) setSaved(true)
+    if (await save({ name, rules, budget, deadline: deadlineMs, exchange: exchangeMs, capacity })) setSaved(true)
   }
   return <form className="letter-form form-grid event-form" onSubmit={submit} onChange={() => { setSaved(false); setError('') }}>
     <label htmlFor={`${id}-name`}>Название события</label>
@@ -103,8 +110,16 @@ function EventForm({ event, save, now }: { event?: PublicEventInfo; save: (field
       <div><label htmlFor={`${id}-capacity`}>Максимум участников</label><input id={`${id}-capacity`} type="number" name="capacity" defaultValue={event?.capacity ?? 24} required min={Math.max(2, event?.peopleCount ?? 0)} max={100} /></div>
     </div>
     <div className="event-form-pair event-dates">
-      <div><label htmlFor={`${id}-deadline`}>Конец регистрации</label><input id={`${id}-deadline`} type="datetime-local" name="deadline" defaultValue={localDate(event?.deadline ?? (now + 3 * 86_400_000))} required /></div>
-      <div><label htmlFor={`${id}-exchange`}>Дата обмена</label><input id={`${id}-exchange`} type="datetime-local" name="exchange" defaultValue={localDate(event?.exchange ?? (now + 7 * 86_400_000))} required /></div>
+      <div>
+        <label htmlFor={`${id}-deadline`}>Конец регистрации</label>
+        <input id={`${id}-deadline`} type="datetime-local" value={deadline} onChange={field => setDeadline(field.target.value)} required />
+        {dateNote(deadline) && <p className="field-note">{dateNote(deadline)}</p>}
+      </div>
+      <div>
+        <label htmlFor={`${id}-exchange`}>Дата обмена</label>
+        <input id={`${id}-exchange`} type="datetime-local" value={exchange} onChange={field => setExchange(field.target.value)} required />
+        {dateNote(exchange) && <p className="field-note">{dateNote(exchange)}</p>}
+      </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     {event && saved && <p className="copy-feedback" role="status">Настройки сохранены</p>}

@@ -7,6 +7,27 @@ export function PostalMark() {
   )
 }
 
+/** Почтовый штемпель для финальной сцены: кольца, круговая строка и крест. */
+export function CelebrationPrint() {
+  return (
+    <svg viewBox="0 0 200 200" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="100" cy="100" r="97" strokeWidth="2.5" />
+      <circle cx="100" cy="100" r="89" strokeWidth="1" strokeDasharray="2 6" />
+      <circle cx="100" cy="100" r="55" strokeWidth="2.5" />
+      <defs>
+        <path id="celebration-ring-text" d="M100 100 m-72 0 a72 72 0 1 1 144 0 a72 72 0 1 1 -144 0" />
+      </defs>
+      <text className="print-ring-text" fill="currentColor" stroke="none">
+        <textPath href="#celebration-ring-text">SECRET SANTA · МИССИЯ ВЫПОЛНЕНА · ЗИМА 2026 · SECRET SANTA · МИССИЯ ВЫПОЛНЕНА ·</textPath>
+      </text>
+      <g transform="translate(80 80)" fill="currentColor" stroke="none">
+        <path d="M17 0h6v10h6v7h11v6H29v7h-6v10h-6V30h-6v-7H0v-6h11v-7h6z" />
+        <path d="M5 5h6v6H5zm24 0h6v6h-6zM5 29h6v6H5zm24 0h6v6h-6z" />
+      </g>
+    </svg>
+  )
+}
+
 export function Ornaments() {
   return (
     <div className="ornaments" aria-hidden="true">

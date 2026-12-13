@@ -1,11 +1,11 @@
-import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Gift, Snowflake } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Snowflake } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import santa from './assets/postal-santa.svg'
 import { Ornaments, PostalMark } from './PosterArt'
 import Snow from './Snow'
-import { dateLabel, money, type PublicEventInfo, type Unavailable, type Wish } from '../convex/santa'
+import { dateLabel, type PublicEventInfo, type Unavailable, type Wish } from '../convex/santa'
 import Wishlist from './Wishlist'
 
 const slide = { duration: 0.62, ease: [0.76, 0, 0.24, 1] as const }
@@ -124,19 +124,12 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           <div className="welcome-center">
             <div className="welcome-art">
               <div className="year-shadow" aria-hidden="true">2026</div>
-              <h1 id="welcome-title">
-                <span className="sr-only">Тайный Санта</span>
-                <svg className="title-arch" viewBox="0 0 1000 355" aria-hidden="true">
-                  <path id="title-curve" d="M 28,333 Q 500,-66 972,333" fill="none" />
-                  <text><textPath href="#title-curve" startOffset="50%" textAnchor="middle" textLength="920" lengthAdjust="spacingAndGlyphs">ТАЙНЫЙ САНТА</textPath></text>
-                </svg>
-              </h1>
+              <h1 id="welcome-title" className="welcome-title">Тайный Санта</h1>
               <Ornaments />
               <div className="santa"><img src={santa} alt="" width="480" height="465" fetchPriority="high" /></div>
             </div>
 
             <div className="invitation">
-              <p>Один подарок. Один секрет.<br className="mobile-break" /> Тебе выпадет имя, а своё держи в тайне.</p>
               <button className="action action-cranberry" type="button" ref={start} onClick={() => goTo(1)}>
                 Стать Сантой <ArrowDown size={20} aria-hidden="true" />
               </button>
@@ -144,12 +137,7 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           </div>
 
           <footer className="poster-footer">
-            <dl className="event-details">
-              <div><Gift size={18} aria-hidden="true" /><dt>Бюджет</dt><dd>до {money(event.budget)}</dd></div>
-              <div><CalendarDays size={18} aria-hidden="true" /><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div>
-            </dl>
             <nav className="welcome-links" aria-label="Другие способы входа"><Link to="/recover">Восстановить доступ</Link></nav>
-            <span className="scene-number" aria-label="Сцена 1 из 3"><strong>01</strong><span />03</span>
           </footer>
         </div>
       </motion.section>
@@ -170,17 +158,18 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
             <button type="button" className="back" onClick={() => goTo(0)}>
               <ArrowLeft size={20} aria-hidden="true" /> Назад
             </button>
-            <span className="edition">Зима 2026</span>
           </header>
 
           <div className="name-center">
             <div className="name-copy">
               <h2 id="name-title" ref={heading} tabIndex={-1}>Как тебя<br />зовут?</h2>
-              <p id="name-hint">Так тебя узнает человек, который будет готовить тебе подарок.</p>
+              <div className="name-lines">
+                <p id="name-hint">Так тебя узнает человек, который будет готовить тебе подарок.</p>
+                <p className="exchange-note"><CalendarDays size={17} aria-hidden="true" /> Обмен подарками — {dateLabel(event.exchange)}</p>
+              </div>
             </div>
             <form className="name-tag" onSubmit={submitName} noValidate>
-              <span className="tag-top" aria-hidden="true"><PostalMark /><span>2026</span></span>
-              <label htmlFor="participant-name">Имя или никнейм</label>
+              <label htmlFor="participant-name">Имя</label>
               <input
                 id="participant-name"
                 ref={nameInput}
@@ -196,17 +185,16 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
                 aria-invalid={error}
                 aria-describedby={error ? 'name-hint name-error' : 'name-hint'}
               />
-              {error && <p className="name-error" id="name-error">Введи имя или никнейм.</p>}
+              {error && <p className="name-error" id="name-error">Введи имя.</p>}
               <button className="action action-ink" type="submit">
                 Подтвердить имя <ArrowRight size={20} aria-hidden="true" />
               </button>
-              <p className="confirmation" aria-hidden="true" />
             </form>
           </div>
 
-          <footer className="poster-footer name-footer">
+          <footer className="poster-footer">
             <span>Тайный Санта</span>
-            <span className="scene-number" aria-label="Сцена 2 из 3"><strong>02</strong><span />03</span>
+            <span className="scene-number" aria-label="Сцена 02"><strong>02</strong></span>
           </footer>
         </div>
       </motion.section>
@@ -218,11 +206,14 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           <div className="poster-grain" aria-hidden="true" />
           <header className="poster-header">
             <button type="button" className="back" onClick={() => goTo(1)}><ArrowLeft size={20} aria-hidden="true" /> Назад</button>
-            <span className="edition">Зима 2026</span>
           </header>
-          <div className="scene-body"><Wishlist wishes={wishes} onChange={setWishes} onBack={() => goTo(1)} onFinish={finishWishes} mode="join" scrollRef={wishHeading} /></div>
+          <div className="scene-body"><Wishlist wishes={wishes} onChange={setWishes} onFinish={finishWishes} mode="join" budget={event.budget} scrollRef={wishHeading} /></div>
           {joinError && <p className="form-error" role="alert">{joinError}</p>}
-          <footer className="poster-footer"><span>Тайный Санта</span><span className="scene-number" aria-label="Сцена 3 из 3"><strong>03</strong><span />03</span></footer>
+
+          <footer className="poster-footer">
+            <span>Тайный Санта</span>
+            <span className="scene-number" aria-label="Сцена 03"><strong>03</strong></span>
+          </footer>
         </div>
       </motion.section>
     </main>
