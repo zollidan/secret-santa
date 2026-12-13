@@ -106,7 +106,6 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           <header className="poster-header">
             <div className="wordmark"><PostalMark /> <span>Secret<br />Santa</span></div>
             <div className="header-end">
-              <span className="edition">Зима 2026</span>
               <button
                 type="button"
                 className="motion-toggle"
@@ -191,11 +190,6 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
               </button>
             </form>
           </div>
-
-          <footer className="poster-footer">
-            <span>Тайный Санта</span>
-            <span className="scene-number" aria-label="Сцена 02"><strong>02</strong></span>
-          </footer>
         </div>
       </motion.section>
       <motion.section className="scene letter-scene" layoutScroll aria-label="Список желаний"
@@ -209,11 +203,6 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           </header>
           <div className="scene-body"><Wishlist wishes={wishes} onChange={setWishes} onFinish={finishWishes} mode="join" budget={event.budget} scrollRef={wishHeading} /></div>
           {joinError && <p className="form-error" role="alert">{joinError}</p>}
-
-          <footer className="poster-footer">
-            <span>Тайный Санта</span>
-            <span className="scene-number" aria-label="Сцена 03"><strong>03</strong></span>
-          </footer>
         </div>
       </motion.section>
     </main>

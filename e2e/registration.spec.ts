@@ -67,6 +67,23 @@ test('registration accepts both fields together', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /ты в игре/ })).toBeVisible({ timeout: 15000 })
 })
 
+test('screens drop decorative numbering, edition badge and budget copy', async ({ page }) => {
+  await fresh(page)
+  await expect(page.locator('.scene-number')).toHaveCount(0)
+  await expect(page.getByText('Зима 2026')).toHaveCount(0)
+  await expect(page.locator('.scene.welcome').getByText(/Обмен подарками/)).toHaveCount(0)
+  await toNameScreen(page)
+  await expect(page.locator('.scene.introduce').getByText(/Обмен подарками/)).toBeVisible()
+  await expect(page.locator('.introduce .scene-number')).toHaveCount(0)
+  await expect(page.getByLabel('Имя')).toBeVisible()
+  await page.locator('#participant-name').fill('Саша')
+  await page.getByRole('button', { name: /Подтвердить имя/ }).click()
+  await expect(page.getByRole('heading', { name: /Вишлист и ссылки на товар/ })).toBeVisible()
+  await expect(page.locator('.letter-scene .scene-number')).toHaveCount(0)
+  await expect(page.locator('input[type="file"]')).toHaveCount(0)
+  await expect(page.getByText(/Примерная сумма подарка/)).toBeVisible()
+})
+
 test('back navigation returns to the name screen with the name kept', async ({ page }) => {
   await fresh(page)
   await toWishlist(page, 'Маша')

@@ -275,7 +275,7 @@
   padding: 0 8px 0 23px;
   cursor: pointer;
   color: var(--snow-paper);
-  font-weight: 820;
+  font-weight: 800;
   transition: background-color 140ms ease, color 140ms ease, scale 140ms ease;
 }
 
@@ -378,7 +378,7 @@
   transform: rotate(4deg);
 }
 
-.name-tag label { font-weight: 850; }
+.name-tag label { font-weight: 800; }
 
 .name-tag input {
   min-width: 0;
@@ -429,9 +429,11 @@
   .poster-footer { margin-top: 16px; }
   .name-center {
     grid-template-columns: minmax(0, 1fr);
+    align-content: center;
     gap: clamp(24px, 5vh, 48px);
     padding-block: 24px 30px;
   }
+  .name-copy { align-self: auto; align-content: start; }
   .name-copy h2 { font-size: clamp(2.3rem, 11vw, 4.3rem); }
   .name-copy p { margin-top: 12px; }
   .name-tag { margin-inline: 5px 10px; transform: rotate(2deg); }
