@@ -80,7 +80,7 @@ it('keeps the revealed name on screen after the server marks it revealed', () =>
   expect(screen.getByRole('heading', { name: 'Твоя миссия' })).toBeTruthy()
 })
 
-it('Waiting shows the personal recovery link with the real participant key', () => {
+it('Waiting shows the personal code with the real participant key', () => {
   render(<MemoryRouter><Waiting event={event} person={person} now={Date.now()} participantKey="santa-key-42" setNotifications={() => {}} /></MemoryRouter>)
-  expect(screen.getByDisplayValue(/\/recover\?key=/).getAttribute('value')).toContain('key=santa-key-42')
+  expect(screen.getByDisplayValue('santa-key-42').getAttribute('value')).toBe('santa-key-42')
 })

@@ -6,7 +6,7 @@ import { CelebrationPrint, Ornaments, PostalMark } from './PosterArt'
 import { Action, CopyField, Scene, SceneHeading } from './SceneKit'
 import Snow from './Snow'
 import { countdown, dateLabel, eventStatus, money, type PublicEventInfo, type Wish } from '../convex/santa'
-import { recoveryUrl, type MyStatePerson } from './api'
+import type { MyStatePerson } from './api'
 import { WishList } from './Wishlist'
 
 type Recipient = { name: string; wishes: Wish[] }
@@ -50,7 +50,8 @@ export function Waiting({ event, person, now, participantKey, setNotifications }
           <dl className="facts"><div><dt>Участники</dt><dd>{event.peopleCount} из {event.capacity}</dd></div><div><dt>Бюджет</dt><dd>{money(event.budget)}</dd></div><div><dt>Обмен</dt><dd>{dateLabel(event.exchange)}</dd></div></dl>
         </div>
         <div>
-          <CopyField value={recoveryUrl(participantKey)} label="Личная ссылка" />
+          <details className="personal-code-details"><summary>Мой личный код</summary><CopyField value={participantKey} label="Твой личный код" />
+            <p className="fine-print">Чтобы вернуться с другого устройства, открой вход участника и введи этот код.</p></details>
           <div className="action-row">
             <Link to={`/play/${event.id}/wishes`} className="minor-action">Изменить желания</Link>
             <button type="button" className="minor-action" aria-pressed={person.notifications} onClick={() => setNotifications(!person.notifications)}><Bell size={17} />{person.notifications ? 'Напоминания включены' : 'Включить напоминания'}</button>
@@ -159,8 +160,8 @@ function RecipientCard({ recipient, event }: { recipient: Recipient; event: Publ
   </article>
 }
 
-export function Mission({ event, person, recipient, toggleReady, replay }: {
-  event: PublicEventInfo; person: MyStatePerson; recipient: Recipient; toggleReady: () => void; replay: () => void
+export function Mission({ event, person, recipient, participantKey, toggleReady, replay }: {
+  event: PublicEventInfo; person: MyStatePerson; recipient: Recipient; participantKey: string; toggleReady: () => void; replay: () => void
 }) {
   const ready = person.status === 'GIFT_READY'
   return <Scene number="06" title="" tone="mission">
@@ -168,6 +169,8 @@ export function Mission({ event, person, recipient, toggleReady, replay }: {
       <div className="mission-lead">
         <SceneHeading title="Твоя миссия" eyebrow="Секрет доверен тебе" note="Выбери подарок и не раскрывай себя до обмена." />
         <RecipientCard recipient={recipient} event={event} />
+        <details className="personal-code-details"><summary>Мой личный код</summary><CopyField value={participantKey} label="Твой личный код" />
+          <p className="fine-print">На другом устройстве зайди по личному коду, чтобы открыть свою игру.</p></details>
         <div className="action-row mission-status">
           {ready ? <><p className="ready-stamp" role="status"><Check size={19} /> Подарок готов</p><button className="minor-action" type="button" onClick={toggleReady}><RotateCcw size={16} /> Отменить отметку</button></>
             : <Action onClick={toggleReady}>Подарок готов</Action>}
@@ -217,7 +220,7 @@ function downloadCard(name: string, event: PublicEventInfo) {
   return true
 }
 
-export function Complete({ event, person }: { event: PublicEventInfo; person: MyStatePerson }) {
+export function Complete({ event, person, participantKey }: { event: PublicEventInfo; person: MyStatePerson; participantKey: string }) {
   const reduced = useReducedMotion()
   const [downloadError, setDownloadError] = useState(false)
   useEffect(() => {
@@ -246,6 +249,11 @@ export function Complete({ event, person }: { event: PublicEventInfo; person: My
         </motion.div>
         <p className="celebration-name">{person.name}, спасибо!</p>
         <p>«{event.name}» завершилась{event.completedAt ? ` ${dateLabel(event.completedAt)}` : ''}. Спасибо, что стал частью обмена.</p>
+        <details className="personal-code-access">
+          <summary>Мой личный код</summary>
+          <code>{participantKey}</code>
+          <p>Сохрани его, чтобы снова открыть итоги обмена на этом или другом устройстве.</p>
+        </details>
         <button className="minor-action celebration-download" type="button" onClick={() => setDownloadError(!downloadCard(person.name, event))}><Download size={19} /> Скачать открытку</button>
         {downloadError && <p role="alert">Не удалось создать открытку в этом браузере.</p>}
       </div>

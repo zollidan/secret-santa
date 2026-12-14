@@ -9,6 +9,9 @@ vi.mock('convex/react', async importOriginal => ({
   ...await importOriginal<typeof import('convex/react')>(),
   useMutation: () => vi.fn(),
   useQuery: (...args: unknown[]) => mocks.query(...args),
+  usePaginatedQuery: (query: unknown, args: Record<string, unknown>) => ({
+    results: 'eventId' in args ? [] : mocks.query(query, args), status: 'Exhausted', loadMore: vi.fn(),
+  }),
 }))
 
 afterEach(() => {

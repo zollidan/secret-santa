@@ -29,9 +29,11 @@ type MockParticipant = {
 
 type MockPair = { _id: string; eventId: string; giverId: string; receiverId: string }
 
-const db = { events: [] as MockEvent[], participants: [] as MockParticipant[], pairs: [] as MockPair[] }
+const db = { events: [] as MockEvent[], participants: [] as MockParticipant[], pairs: [] as MockPair[], exclusions: [] as { _id: string; eventId: string }[] }
+const SNAPSHOT_KEY = 'secret-santa-mock-db'
 
 let counter = 0
+let dropNextJoinResponse = false
 const nextId = (prefix: string) => `${prefix}_${++counter}`
 
 const DAY = 86_400_000
@@ -48,7 +50,7 @@ function publicEvent(event: MockEvent, now: number): PublicEventInfo {
 
 /** Демо-событие с открытой регистрацией: бюджет 3 000 ₽ — согласован с надписью о сумме подарка. */
 function seed(now = Date.now()) {
-  db.events.length = 0; db.participants.length = 0; db.pairs.length = 0; counter = 0
+  db.events.length = 0; db.participants.length = 0; db.pairs.length = 0; db.exclusions.length = 0; counter = 0
   db.events.push({
     _id: nextId('event'), invite: 'winter-2026', name: 'Офисный обмен',
     rules: 'Дарим по вишлисту, без самодельных подарков. Обмен — на работе или по договорённости.',
@@ -75,7 +77,28 @@ function seed(now = Date.now()) {
   }
 }
 
+function persist() {
+  try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ db, counter })) } catch { /* Local mock persistence is optional. */ }
+}
+function restore() {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY)
+    if (!raw) return
+    const state = JSON.parse(raw) as { db: typeof db; counter: number }
+    db.events.length = 0
+    db.participants.length = 0
+    db.pairs.length = 0
+    db.exclusions.length = 0
+    db.events.push(...state.db.events)
+    db.participants.push(...state.db.participants)
+    db.pairs.push(...state.db.pairs)
+    db.exclusions.push(...(state.db.exclusions ?? []))
+    counter = state.counter
+  } catch { /* Start from the seeded mock data. */ }
+}
+
 seed()
+restore()
 
 // ---------------------------------------------------------------------------
 // Диспетчер функций (зеркало convex/events.ts)
@@ -98,6 +121,10 @@ function compute(name: string, args: any): QueryResult {
       if (!name) return { ok: false, reason: 'invalid' }
       const event = db.events.find(e => e.invite === args.invite)
       if (!event) return { ok: false, reason: 'invalid' }
+      const prior = db.participants.find(p => (p as MockParticipant & { requestId?: string }).requestId === args.requestId)
+      if (prior) return prior.eventId === event._id
+        ? { ok: true, participantId: prior._id, eventId: event._id, key: prior.key }
+        : { ok: false, reason: 'invalid' }
       if (event.unavailable) return { ok: false, reason: 'deleted' }
       if (event.status !== 'REGISTRATION' || event.deadline <= args.now) return { ok: false, reason: 'closed' }
       if (event.peopleCount >= event.capacity) return { ok: false, reason: 'full' }
@@ -107,9 +134,11 @@ function compute(name: string, args: any): QueryResult {
         wishes: (args.wishes as Wish[]).slice(0, 50), status: 'JOINED',
         key, expires: args.now + KEY_TTL, notifications: false,
       }
+      ;(person as MockParticipant & { requestId?: string }).requestId = args.requestId
       db.participants.push(person)
       event.peopleCount += 1
-      return { ok: true, participantId: person._id, key }
+      persist()
+      return { ok: true, participantId: person._id, eventId: event._id, key }
     }
     case 'events:myState': {
       const person = db.participants.find(p => p.key === args.key)
@@ -164,12 +193,56 @@ function compute(name: string, args: any): QueryResult {
       return { ok: true }
     }
     case 'events:recover': {
-      const key = String(args.key).trim().toLowerCase()
-      const person = db.participants.find(p => p.key === key)
+      const key = String(args.key).trim().toUpperCase().replace(/[\s-]/g, '')
+      const person = db.participants.find(p => p.key.toUpperCase().replace(/[\s-]/g, '') === key)
       if (!person) return { ok: false, reason: 'invalid' }
       const event = db.events.find(e => e._id === person.eventId)
       if (!event || event.unavailable || person.expires <= args.now) return { ok: false, reason: 'expired' }
       return { ok: true, eventId: event._id, key: person.key }
+    }
+    case 'admin:login':
+      return args.code === 'mock-admin-password' ? { ok: true, token: 'mock-admin-token' } : { ok: false }
+    case 'admin:logout':
+      return { ok: true }
+    case 'admin:listEvents': {
+      const all = db.events.filter(event => !event.unavailable).slice().reverse()
+      const offset = args.paginationOpts.cursor ? Number(args.paginationOpts.cursor) : 0
+      const size = args.paginationOpts.numItems
+      const page = all.slice(offset, offset + size).map(event => ({
+        id: event._id, invite: event.invite, name: event.name, status: event.status,
+        exchange: event.exchange, peopleCount: event.peopleCount, capacity: event.capacity,
+      }))
+      const next = offset + page.length
+      return { page, isDone: next >= all.length, continueCursor: String(next) }
+    }
+    case 'admin:eventDetail': {
+      const event = db.events.find(item => item._id === args.eventId)
+      if (!event || event.unavailable) return null
+      const people = db.participants.filter(person => person.eventId === event._id)
+      const nameOf = new Map(people.map(person => [person._id, person.name]))
+      const pairs = db.pairs.filter(pair => pair.eventId === event._id)
+      return {
+        event: publicEvent(event, eventStatus(event, args.now)),
+        people: people.map(person => ({ id: person._id, name: person.name, status: person.status, wishes: person.wishes, notifications: person.notifications })),
+        pairs: pairs.map(pair => ({ giverId: pair.giverId, giverName: nameOf.get(pair.giverId) ?? '—', receiverId: pair.receiverId, receiverName: nameOf.get(pair.receiverId) ?? '—' })),
+        exclusions: [],
+        progress: { revealed: people.filter(person => person.status !== 'JOINED').length, ready: people.filter(person => person.status === 'GIFT_READY').length },
+        drawError: event.drawError ?? null,
+      }
+    }
+    case 'admin:listExclusions': {
+      const offset = args.paginationOpts.cursor ? Number(args.paginationOpts.cursor) : 0
+      return { page: [], isDone: true, continueCursor: String(offset) }
+    }
+    case 'admin:deleteEvent': {
+      const event = db.events.find(item => item._id === args.eventId)
+      if (!event || event.name !== args.confirmationName) return { ok: false }
+      event.unavailable = true
+      db.participants = db.participants.filter(person => person.eventId !== event._id)
+      db.pairs = db.pairs.filter(pair => pair.eventId !== event._id)
+      db.exclusions = db.exclusions.filter(row => row.eventId !== event._id)
+      persist()
+      return { ok: true }
     }
     default:
       // Админ-функции мок не реализует: экраны админки не входят в задачу.
@@ -227,9 +300,25 @@ export function useMutation(fn: any) {
   const name = fn?.[functionName]
   return useCallback(async (input: any) => {
     const result = compute(String(name), input)
+    persist()
     notify()
+    if (name === 'events:join' && dropNextJoinResponse) {
+      dropNextJoinResponse = false
+      throw new Error('simulated dropped join response')
+    }
     return result
   }, [name])
+}
+
+export function usePaginatedQuery(fn: any, args: any, options: { initialNumItems: number }) {
+  const [numItems, setNumItems] = useState(options.initialNumItems)
+  const result = useQuery(fn, { ...args, paginationOpts: { numItems, cursor: null } }) as { page?: unknown[]; isDone?: boolean } | undefined
+  const loadMore = useCallback((count: number) => setNumItems(value => value + count), [])
+  return {
+    results: result?.page,
+    status: result?.isDone ? 'Exhausted' : 'CanLoadMore',
+    loadMore,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -240,18 +329,37 @@ declare global {
   interface Window {
     __mockConvex?: {
       reset: () => void
-      seed: () => void
-      draw: (invite: string) => boolean
-      db: typeof db
+       seed: () => void
+       draw: (invite: string) => boolean
+       snapshot: () => string
+       loadSnapshot: (snapshot: string) => void
+       dropNextJoinResponse: () => void
+       db: typeof db
     }
   }
 }
 
 if (typeof window !== 'undefined') {
   window.__mockConvex = {
-    reset: () => { seed(); notify() },
+    reset: () => {
+      seed(); persist(); notify()
+    },
     seed: () => { seed(); notify() },
     draw: (invite: string) => { const done = drawEvent(invite); notify(); return done },
+    snapshot: () => JSON.stringify({ db, counter }),
+    loadSnapshot: (snapshot: string) => {
+      try {
+        const state = JSON.parse(snapshot) as { db: typeof db; counter: number }
+        db.events.splice(0, db.events.length, ...state.db.events)
+        db.participants.splice(0, db.participants.length, ...state.db.participants)
+        db.pairs.splice(0, db.pairs.length, ...state.db.pairs)
+        db.exclusions.splice(0, db.exclusions.length, ...(state.db.exclusions ?? []))
+        counter = state.counter
+        persist()
+        notify()
+      } catch { /* Ignore malformed test fixture. */ }
+    },
+    dropNextJoinResponse: () => { dropNextJoinResponse = true },
     db,
   }
 }

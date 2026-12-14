@@ -1,16 +1,26 @@
-import { mutation, query } from './_generated/server'
+import { internalMutation, mutation, query, env } from './_generated/server'
 import { v } from 'convex/values'
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server'
+import { internal } from './_generated/api'
 import type { MutationCtx, QueryCtx } from './_generated/server'
 import type { Doc } from './_generated/dataModel'
 import { advanceEvent, drawNow, publicEvent } from './events'
 import { eventFieldsValidator } from './schema'
-import { eventStatus, ADMIN_CODE, KEY_TTL, newKey, type AdminEventDetail, type DrawError } from './santa'
+import { eventStatus, KEY_TTL, newKey, type AdminEventDetail, type DrawError } from './santa'
 
 const TOKEN_TTL = 7 * 86_400_000
 
-async function requireAdmin(ctx: MutationCtx | QueryCtx, token: string): Promise<Doc<'adminTokens'>> {
+async function passwordDigest(password: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password))
+  return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function requireAdmin(ctx: MutationCtx | QueryCtx, token: string, enforceWallClock = true): Promise<Doc<'adminTokens'>> {
   const session = await ctx.db.query('adminTokens').withIndex('by_token', q => q.eq('token', token)).unique()
-  if (!session || session.expiresAt <= Date.now()) throw new Error('unauthorized')
+  const authState = await ctx.db.query('adminAuthState').withIndex('by_key', q => q.eq('key', 'global')).unique()
+  const password = env.ADMIN_PASSWORD
+  const digest = password ? await passwordDigest(password) : ''
+  if (!session || (enforceWallClock && session.expiresAt <= Date.now()) || !authState || !digest || session.passwordDigest !== digest || authState.passwordDigest !== digest || session.generation !== authState.generation) throw new Error('unauthorized')
   return session
 }
 
@@ -37,10 +47,30 @@ function validateFields(fields: { name: string; rules: string; budget: number; d
 
 export const login = mutation({
   args: { code: v.string() },
+  returns: v.union(v.object({ ok: v.literal(false) }), v.object({ ok: v.literal(true), token: v.string() })),
   handler: async (ctx, args) => {
-    if (args.code.trim() !== ADMIN_CODE) return { ok: false as const }
+    const now = Date.now()
+    const password = env.ADMIN_PASSWORD
+    if (!password) return { ok: false as const }
+    const limit = await ctx.db.query('adminLoginLimits').withIndex('by_key', q => q.eq('key', 'global')).unique()
+    if (limit?.blockedUntil && limit.blockedUntil > now) return { ok: false as const }
+    if (args.code !== password) {
+      if (!limit) await ctx.db.insert('adminLoginLimits', { key: 'global', failures: 1, windowStartedAt: now, blockedUntil: 0 })
+      else {
+        const failures = now - limit.windowStartedAt > 15 * 60_000 ? 1 : limit.failures + 1
+        await ctx.db.patch(limit._id, { failures, windowStartedAt: failures === 1 ? now : limit.windowStartedAt, blockedUntil: failures >= 10 ? now + 15 * 60_000 : 0 })
+      }
+      return { ok: false as const }
+    }
+    if (limit) await ctx.db.patch(limit._id, { failures: 0, windowStartedAt: now, blockedUntil: 0 })
+    const digest = await passwordDigest(password)
+    const authState = await ctx.db.query('adminAuthState').withIndex('by_key', q => q.eq('key', 'global')).unique()
+    const generation = authState ? (authState.passwordDigest === digest ? authState.generation : authState.generation + 1) : 1
+    if (authState) await ctx.db.patch(authState._id, { generation, passwordDigest: digest })
+    else await ctx.db.insert('adminAuthState', { key: 'global', generation, passwordDigest: digest })
     const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-    await ctx.db.insert('adminTokens', { token, expiresAt: Date.now() + TOKEN_TTL })
+    const expiresAt = now + TOKEN_TTL
+    await ctx.db.insert('adminTokens', { token, expiresAt, generation, passwordDigest: digest })
     return { ok: true as const, token }
   },
 })
@@ -59,16 +89,23 @@ export const logout = mutation({
 // ---------------------------------------------------------------------------
 
 export const listEvents = query({
-  args: { token: v.string() },
+  args: { token: v.string(), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(v.object({
+    id: v.id('events'),
+    invite: v.string(),
+    name: v.string(),
+    status: v.union(v.literal('REGISTRATION'), v.literal('LOCKED'), v.literal('DRAWN'), v.literal('COMPLETED')),
+    exchange: v.number(),
+    peopleCount: v.number(),
+    capacity: v.number(),
+  })),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx, args.token)
-    const events = await ctx.db.query('events').order('desc').take(50)
-    return events
-      .filter(event => !event.unavailable)
-      .map(event => ({
+    await requireAdmin(ctx, args.token, false)
+    const page = await ctx.db.query('events').order('desc').paginate(args.paginationOpts)
+    return { ...page, page: page.page.filter(event => !event.unavailable).map(event => ({
         id: event._id, invite: event.invite, name: event.name,
-        status: event.status, peopleCount: event.peopleCount, capacity: event.capacity,
-      }))
+        status: event.status, exchange: event.exchange, peopleCount: event.peopleCount, capacity: event.capacity,
+      })) }
   },
 })
 
@@ -79,7 +116,7 @@ export const listEvents = query({
 export const eventDetail = query({
   args: { token: v.string(), eventId: v.id('events'), now: v.number() },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx, args.token)
+    await requireAdmin(ctx, args.token, false)
     const event = await ctx.db.get(args.eventId)
     if (!event || event.unavailable) return null
     const people = await ctx.db
@@ -91,10 +128,6 @@ export const eventDetail = query({
       .query('pairs')
       .withIndex('by_event', q => q.eq('eventId', event._id))
       .take(event.capacity)
-    const exclusions = await ctx.db
-      .query('exclusions')
-      .withIndex('by_event', q => q.eq('eventId', event._id))
-      .take(200)
     return {
       event: publicEvent(event, eventStatus(event, args.now)),
       people: people.map(person => ({
@@ -107,13 +140,7 @@ export const eventDetail = query({
         receiverId: pair.receiverId,
         receiverName: nameOf.get(pair.receiverId) ?? '—',
       })),
-      exclusions: exclusions.map(exclusion => ({
-        id: exclusion._id,
-        fromId: exclusion.fromId,
-        fromName: nameOf.get(exclusion.fromId) ?? '—',
-        toId: exclusion.toId,
-        toName: nameOf.get(exclusion.toId) ?? '—',
-      })),
+      exclusions: [],
       progress: {
         revealed: people.filter(person => person.status !== 'JOINED').length,
         ready: people.filter(person => person.status === 'GIFT_READY').length,
@@ -271,11 +298,11 @@ export const addExclusion = mutation({
     if (!from || !to || from.eventId !== event._id || to.eventId !== event._id) {
       return { ok: false as const, reason: 'invalid' as const }
     }
-    const existingExclusions = await ctx.db
+    const existingExclusion = await ctx.db
       .query('exclusions')
-      .withIndex('by_event', q => q.eq('eventId', event._id))
-      .take(200)
-    if (existingExclusions.some(exclusion => exclusion.fromId === args.fromId && exclusion.toId === args.toId)) {
+      .withIndex('by_event_from_to', q => q.eq('eventId', event._id).eq('fromId', args.fromId).eq('toId', args.toId))
+      .first()
+    if (existingExclusion) {
       return { ok: false as const, reason: 'duplicate' as const }
     }
     await ctx.db.insert('exclusions', { eventId: event._id, fromId: args.fromId, toId: args.toId })
@@ -355,9 +382,78 @@ export const devResetDraw = mutation({
     const pairs = await ctx.db
       .query('pairs')
       .withIndex('by_event', q => q.eq('eventId', event._id))
-      .take(event.capacity)
+      .take(event.capacity * Math.max(0, event.capacity - 1))
     for (const pair of pairs) await ctx.db.delete(pair._id)
     await ctx.db.patch(event._id, { status: 'LOCKED', drawError: '' })
     return { ok: true as const }
+  },
+})
+
+export const deleteEvent = mutation({
+  args: { token: v.string(), eventId: v.id('events'), confirmationName: v.string() },
+  returns: v.union(v.object({ ok: v.literal(false) }), v.object({ ok: v.literal(true) })),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.token)
+    const event = await ctx.db.get(args.eventId)
+    if (!event || event.name !== args.confirmationName) return { ok: false as const }
+    await ctx.db.patch(event._id, { unavailable: true })
+    await ctx.scheduler.runAfter(0, internal.admin.cleanupDeletedEvent, { eventId: event._id })
+    return { ok: true as const }
+  },
+})
+
+export const listExclusions = query({
+  args: { token: v.string(), eventId: v.id('events'), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(v.object({
+    id: v.id('exclusions'),
+    fromId: v.id('participants'),
+    fromName: v.string(),
+    toId: v.id('participants'),
+    toName: v.string(),
+  })),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx, args.token, false)
+    const event = await ctx.db.get(args.eventId)
+    if (!event || event.unavailable) {
+      return { page: [], isDone: true, continueCursor: '' }
+    }
+    const page = await ctx.db.query('exclusions')
+      .withIndex('by_event', q => q.eq('eventId', event._id))
+      .paginate(args.paginationOpts)
+    const people = await ctx.db.query('participants')
+      .withIndex('by_event', q => q.eq('eventId', event._id))
+      .take(event.capacity)
+    const nameOf = new Map(people.map(person => [person._id, person.name]))
+    return {
+      ...page,
+      page: page.page.map(exclusion => ({
+        id: exclusion._id,
+        fromId: exclusion.fromId,
+        fromName: nameOf.get(exclusion.fromId) ?? '—',
+        toId: exclusion.toId,
+        toName: nameOf.get(exclusion.toId) ?? '—',
+      })),
+    }
+  },
+})
+
+export const cleanupDeletedEvent = internalMutation({
+  args: { eventId: v.id('events') },
+  returns: v.null(),
+  handler: async (ctx, { eventId }) => {
+    const event = await ctx.db.get(eventId)
+    if (!event) return null
+    const participants = await ctx.db.query('participants').withIndex('by_event', q => q.eq('eventId', eventId)).take(100)
+    const pairs = await ctx.db.query('pairs').withIndex('by_event', q => q.eq('eventId', eventId)).take(100)
+    const exclusions = await ctx.db.query('exclusions').withIndex('by_event', q => q.eq('eventId', eventId)).take(100)
+    for (const row of participants) await ctx.db.delete(row._id)
+    for (const row of pairs) await ctx.db.delete(row._id)
+    for (const row of exclusions) await ctx.db.delete(row._id)
+    if (participants.length || pairs.length || exclusions.length) {
+      await ctx.scheduler.runAfter(0, internal.admin.cleanupDeletedEvent, { eventId })
+    } else {
+      await ctx.db.delete(eventId)
+    }
+    return null
   },
 })

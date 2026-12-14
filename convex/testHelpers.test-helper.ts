@@ -11,12 +11,14 @@ export function createTest() {
 }
 
 export const DAY = 86_400_000
-export const ADMIN_CODE = 'santa2026'
+// Test-only fixture: never imported by application code or bundled into dist.
+export const TEST_ADMIN_PASSWORD = 'test-fixture-admin-password'
 
 export type TestApp = ReturnType<typeof createTest>
 
 export async function adminToken(t: TestApp): Promise<string> {
-  const login = await t.mutation(api.admin.login, { code: ADMIN_CODE })
+  process.env.ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
+  const login = await t.mutation(api.admin.login, { code: TEST_ADMIN_PASSWORD })
   if (!login.ok) throw new Error('admin login failed')
   return login.token
 }
@@ -53,6 +55,7 @@ export async function seedEvent(
       name: `Участник ${i + 1}`,
       wishes: [],
       now: Date.now(),
+      requestId: crypto.randomUUID(),
     })
     if (!joined.ok) throw new Error('join failed')
     keys.push(joined.key)

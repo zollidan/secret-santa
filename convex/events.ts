@@ -31,7 +31,12 @@ export function publicEvent(event: Doc<'events'>, status: EventStatus): PublicEv
 }
 
 async function participantByKey(ctx: MutationCtx | QueryCtx, key: string) {
-  return ctx.db.query('participants').withIndex('by_key', q => q.eq('key', key)).unique()
+  const person = await ctx.db.query('participants').withIndex('by_key', q => q.eq('key', key)).unique()
+  if (person) return person
+  const legacy = key.trim().toLowerCase()
+  if (legacy.startsWith('santa-')) return ctx.db.query('participants').withIndex('by_key', q => q.eq('key', legacy)).unique()
+  const normalized = key.trim().replace(/[\s-]/g, '').toUpperCase()
+  return ctx.db.query('participants').withIndex('by_key', q => q.eq('key', normalized.match(/.{1,5}/g)?.join('-') ?? normalized)).unique()
 }
 
 // ---------------------------------------------------------------------------
@@ -54,14 +59,22 @@ export const getByInvite = query({
 })
 
 export const join = mutation({
-  args: { invite: v.string(), name: v.string(), wishes: v.array(wishValidator), now: v.number() },
+  args: { invite: v.string(), name: v.string(), wishes: v.array(wishValidator), now: v.number(), requestId: v.string() },
   handler: async (ctx, args) => {
+    const now = Date.now()
+    const requestId = args.requestId.trim()
+    if (requestId.length < 20 || requestId.length > 100) return { ok: false as const, reason: 'invalid' as const }
     const name = args.name.trim()
     if (!name) return { ok: false as const, reason: 'invalid' as const }
     const event = await ctx.db.query('events').withIndex('by_invite', q => q.eq('invite', args.invite)).unique()
     if (!event) return { ok: false as const, reason: 'invalid' as const }
+    const prior = await ctx.db.query('participants').withIndex('by_join_request', q => q.eq('joinRequestId', requestId)).unique()
+    if (prior) {
+      if (prior.eventId !== event._id || prior.expired) return { ok: false as const, reason: 'invalid' as const }
+      return { ok: true as const, participantId: prior._id, eventId: event._id, key: prior.key }
+    }
     if (event.unavailable) return { ok: false as const, reason: 'deleted' as const }
-    if (event.status !== 'REGISTRATION' || event.deadline <= args.now) {
+    if (event.status !== 'REGISTRATION' || event.deadline <= now) {
       return { ok: false as const, reason: 'closed' as const }
     }
     if (event.peopleCount >= event.capacity) return { ok: false as const, reason: 'full' as const }
@@ -72,11 +85,13 @@ export const join = mutation({
       wishes: args.wishes.slice(0, 50),
       status: 'JOINED',
       key,
-      expires: args.now + KEY_TTL,
+      expires: now + KEY_TTL,
+      expired: false,
+      joinRequestId: requestId,
       notifications: false,
     })
     await ctx.db.patch(event._id, { peopleCount: event.peopleCount + 1 })
-    return { ok: true as const, participantId, key }
+    return { ok: true as const, participantId, eventId: event._id, key }
   },
 })
 
@@ -88,7 +103,7 @@ export const myState = query({
   args: { eventId: v.id('events'), key: v.string(), now: v.number() },
   handler: async (ctx, args) => {
     const person = await participantByKey(ctx, args.key)
-    if (!person || person.eventId !== args.eventId) return { kind: 'invalid' as const }
+    if (!person || person.eventId !== args.eventId || person.expired) return { kind: 'invalid' as const }
     const event = await ctx.db.get(args.eventId)
     if (!event) return { kind: 'invalid' as const }
     if (event.unavailable) return { kind: 'unavailable' as const, reason: 'deleted' as const }
@@ -127,9 +142,9 @@ export const reveal = mutation({
   args: { eventId: v.id('events'), key: v.string() },
   handler: async (ctx, args) => {
     const person = await participantByKey(ctx, args.key)
-    if (!person || person.eventId !== args.eventId) return { ok: false as const, reason: 'invalid' as const }
+    if (!person || person.eventId !== args.eventId || person.expires <= Date.now()) return { ok: false as const, reason: 'invalid' as const }
     const event = await ctx.db.get(args.eventId)
-    if (!event || (event.status !== 'DRAWN' && event.status !== 'COMPLETED')) {
+    if (!event || event.unavailable || (event.status !== 'DRAWN' && event.status !== 'COMPLETED')) {
       return { ok: false as const, reason: 'not-drawn' as const }
     }
     const pair = await ctx.db
@@ -150,7 +165,9 @@ export const setReady = mutation({
   args: { eventId: v.id('events'), key: v.string() },
   handler: async (ctx, args) => {
     const person = await participantByKey(ctx, args.key)
-    if (!person || person.eventId !== args.eventId) return { ok: false as const }
+    if (!person || person.eventId !== args.eventId || person.expires <= Date.now()) return { ok: false as const }
+    const event = await ctx.db.get(args.eventId)
+    if (!event || event.unavailable) return { ok: false as const }
     if (person.status === 'GIFT_READY') {
       await ctx.db.patch(person._id, { status: 'RECIPIENT_REVEALED' })
       return { ok: true as const, status: 'RECIPIENT_REVEALED' as const }
@@ -167,7 +184,9 @@ export const setNotifications = mutation({
   args: { eventId: v.id('events'), key: v.string(), enabled: v.boolean() },
   handler: async (ctx, args) => {
     const person = await participantByKey(ctx, args.key)
-    if (!person || person.eventId !== args.eventId) return { ok: false as const }
+    if (!person || person.eventId !== args.eventId || person.expires <= Date.now()) return { ok: false as const }
+    const event = await ctx.db.get(args.eventId)
+    if (!event || event.unavailable) return { ok: false as const }
     await ctx.db.patch(person._id, { notifications: args.enabled })
     return { ok: true as const }
   },
@@ -177,7 +196,9 @@ export const updateWishes = mutation({
   args: { eventId: v.id('events'), key: v.string(), wishes: v.array(wishValidator) },
   handler: async (ctx, args) => {
     const person = await participantByKey(ctx, args.key)
-    if (!person || person.eventId !== args.eventId) return { ok: false as const }
+    if (!person || person.eventId !== args.eventId || person.expires <= Date.now()) return { ok: false as const }
+    const event = await ctx.db.get(args.eventId)
+    if (!event || event.unavailable) return { ok: false as const }
     await ctx.db.patch(person._id, { wishes: args.wishes.slice(0, 50) })
     return { ok: true as const }
   },
@@ -187,12 +208,12 @@ export const updateWishes = mutation({
 export const recover = mutation({
   args: { key: v.string(), now: v.number() },
   handler: async (ctx, args) => {
-    const key = args.key.trim().toLowerCase()
+    const key = args.key.trim()
     if (!key) return { ok: false as const, reason: 'invalid' as const }
     const person = await participantByKey(ctx, key)
     if (!person) return { ok: false as const, reason: 'invalid' as const }
     const event = await ctx.db.get(person.eventId)
-    if (!event || event.unavailable || person.expires <= args.now) {
+    if (!event || event.unavailable || person.expires <= Date.now()) {
       return { ok: false as const, reason: 'expired' as const }
     }
     return { ok: true as const, eventId: person.eventId, key: person.key }
@@ -221,7 +242,7 @@ export async function drawNow(
   const exclusionDocs = await ctx.db
     .query('exclusions')
     .withIndex('by_event', q => q.eq('eventId', event._id))
-    .take(200)
+    .take(10_000)
   const exclusions = exclusionDocs.map(doc => ({ from: doc.fromId, to: doc.toId }))
   const result = planDraw(participants.map(person => ({ id: person._id })), exclusions)
   if (!result.ok) return { ok: false, error: result.error }
@@ -278,5 +299,34 @@ export const processDeadlines = internalMutation({
       else if (typeof outcome === 'object') report.failed.push({ invite: event.invite, error: outcome.error })
     }
     return report
+  },
+})
+
+/** Материализует истечение ключей/сессий, чтобы реактивные query обновлялись. */
+export const processExpirations = internalMutation({
+  args: { now: v.optional(v.number()) },
+  returns: v.object({ participants: v.number(), adminSessions: v.number() }),
+  handler: async (ctx, args) => {
+    const now = args.now ?? Date.now()
+    const migration = await ctx.db.query('expiryMigrations').withIndex('by_key', q => q.eq('key', 'participants-expiry-v1')).unique()
+    const migrationPage = migration?.complete
+      ? null
+      : await ctx.db.query('participants').order('asc').paginate({ numItems: 100, cursor: migration?.cursor ?? null })
+    if (migrationPage) {
+      for (const person of migrationPage.page) {
+        if (person.expired === undefined) await ctx.db.patch(person._id, { expired: person.expires <= now })
+      }
+      if (migration) await ctx.db.patch(migration._id, { cursor: migrationPage.continueCursor, complete: migrationPage.isDone })
+      else await ctx.db.insert('expiryMigrations', { key: 'participants-expiry-v1', cursor: migrationPage.continueCursor, complete: migrationPage.isDone })
+    }
+    const people = await ctx.db.query('participants')
+      .withIndex('by_expired_and_expires', q => q.eq('expired', false).lte('expires', now))
+      .take(100)
+    for (const person of people) {
+      if (!person.expired) await ctx.db.patch(person._id, { expired: true })
+    }
+    const sessions = await ctx.db.query('adminTokens').withIndex('by_expiry', q => q.lte('expiresAt', now)).take(100)
+    for (const session of sessions) await ctx.db.delete(session._id)
+    return { participants: people.length, adminSessions: sessions.length }
   },
 })

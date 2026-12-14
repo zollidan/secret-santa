@@ -10,17 +10,18 @@ import Wishlist from './Wishlist'
 
 const slide = { duration: 0.62, ease: [0.76, 0, 0.24, 1] as const }
 
-export type JoinOutcome = { ok: true } | { ok: false; reason: Unavailable }
+export type JoinOutcome = { ok: true; key: string } | { ok: false; reason: Unavailable | 'server' }
 
-const joinMessages: Record<Unavailable, string> = {
+const joinMessages: Record<Unavailable | 'server', string> = {
   invalid: 'Приглашение не найдено. Проверь код целиком.',
   closed: 'Регистрация уже закрыта. Если ты в игре — восстанови доступ.',
   deleted: 'Событие больше недоступно. Уточни у организатора, есть ли новое приглашение.',
   full: 'Все места заняты. Организатор может увеличить лимит.',
+  server: 'Не удалось получить подтверждение от сервера. Попробуй ещё раз — регистрацию не нужно начинать заново.',
 }
 
-export default function Onboarding({ event, onJoin, initial = 0 }: {
-  event: PublicEventInfo; onJoin: (name: string, wishes: Wish[]) => Promise<JoinOutcome>; initial?: number
+export default function Onboarding({ event, onJoin, onContinue, initial = 0, initialKey = '' }: {
+  event: PublicEventInfo; onJoin: (name: string, wishes: Wish[]) => Promise<JoinOutcome>; onContinue: (key: string) => void; initial?: number; initialKey?: string
 }) {
   const [step, setStep] = useState(initial)
   const introducing = step === 1
@@ -31,10 +32,15 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
   const [error, setError] = useState(false)
   const [joining, setJoining] = useState(false)
   const [joinError, setJoinError] = useState('')
+  const [personalKey, setPersonalKey] = useState(initialKey)
+  const [copied, setCopied] = useState(false)
+  const [copyFallback, setCopyFallback] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const start = useRef<HTMLButtonElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
   const wishHeading = useRef<HTMLHeadingElement>(null)
+  const successHeading = useRef<HTMLHeadingElement>(null)
+  const personalCodeInput = useRef<HTMLInputElement>(null)
   const focusPending = useRef(false)
   const still = reduced || paused
 
@@ -45,19 +51,32 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
     return () => preference.removeEventListener('change', update)
   }, [])
 
+  useEffect(() => {
+    if (step !== 3 || still) return
+    let active = true
+    void import('canvas-confetti').then(({ default: confetti }) => {
+      if (active) void confetti({ particleCount: 34, spread: 66, origin: { y: .56 }, colors: ['#e7fa9e', '#d7c6ff', '#fff7dc'], disableForReducedMotion: true })
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [step, still])
+
   function focusScene() {
     if (!focusPending.current) return
     focusPending.current = false
-    const target = [start.current, heading.current, wishHeading.current][step]
+    const target = [start.current, heading.current, wishHeading.current, successHeading.current][step]
     target?.focus({ preventScroll: true })
   }
 
   useEffect(() => {
     if (!still || !focusPending.current) return
-    const target = [start.current, heading.current, wishHeading.current][step]
+    const target = [start.current, heading.current, wishHeading.current, successHeading.current][step]
     target?.focus({ preventScroll: true })
     focusPending.current = false
   }, [step, still])
+
+  useEffect(() => {
+    if (step === 3) successHeading.current?.focus({ preventScroll: true })
+  }, [step])
 
   function goTo(next: number) {
     focusPending.current = true
@@ -86,6 +105,7 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
     const result = await onJoin(name, next)
     setJoining(false)
     if (!result.ok) setJoinError(joinMessages[result.reason])
+    else { setPersonalKey(result.key); goTo(3) }
   }
 
   return (
@@ -205,6 +225,35 @@ export default function Onboarding({ event, onJoin, initial = 0 }: {
           {joinError && <p className="form-error" role="alert">{joinError}</p>}
         </div>
       </motion.section>
+      {step === 3 && <motion.section className="scene letter-scene success-scene" aria-labelledby="join-success-title"
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={still ? { duration: 0 } : { duration: 0.45 }}>
+        <div className="poster letter-poster success-poster">
+          <div className="poster-grain" aria-hidden="true" />
+          <div className="success-content">
+            <motion.div className="success-envelope" aria-hidden="true" initial={still ? false : { scale: .8, y: 22 }}
+              animate={{ scale: 1, y: 0 }} transition={still ? { duration: 0 } : { duration: .6, ease: [.22, 1, .36, 1] }}>
+              <motion.span className="envelope-flap" initial={still ? false : { rotateX: 0 }}
+                animate={{ rotateX: -165 }} transition={still ? { duration: 0 } : { duration: .55, ease: [.22, 1, .36, 1], delay: .12 }} />
+              <motion.span className="envelope-letter" initial={still ? false : { y: 0 }}
+                animate={{ y: -25 }} transition={still ? { duration: 0 } : { duration: .48, ease: [.22, 1, .36, 1], delay: .3 }}>✦</motion.span>
+            </motion.div>
+            <p className="postal-kicker">Личное письмо</p>
+            <h1 id="join-success-title" ref={successHeading} tabIndex={-1}>Ты в игре!</h1>
+            <p>Санта подготовил для тебя личный код. Сохрани его, чтобы вернуться в игру с любого устройства.</p>
+            <motion.div className="personal-code-card" initial={still ? false : { opacity: 0, y: 30, scale: .86 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }} transition={still ? { duration: 0 } : { duration: .5, ease: [.22, 1, .36, 1], delay: .45 }}>
+              <input ref={personalCodeInput} className="personal-code" aria-label="Твой личный код" readOnly value={personalKey} onFocus={field => field.currentTarget.select()} />
+              <button type="button" className="minor-action" onClick={async () => {
+                try { await navigator.clipboard.writeText(personalKey); setCopied(true); setCopyFallback(false) }
+                catch { personalCodeInput.current?.focus(); personalCodeInput.current?.select(); setCopied(false); setCopyFallback(true) }
+              }}>{copied ? 'Код скопирован' : 'Скопировать код'}</button>
+              <p role="status" aria-live="polite">{copied ? 'Код скопирован в буфер обмена.' : copyFallback ? 'Код выделен — скопируй его вручную.' : ''}</p>
+            </motion.div>
+            <p className="fine-print">Никому не передавай этот код. Он открывает доступ к твоей игре.</p>
+            <button type="button" className="action action-ink" onClick={() => onContinue(personalKey)}>Я сохранил код, продолжить <ArrowRight size={20} aria-hidden="true" /></button>
+          </div>
+        </div>
+      </motion.section>}
     </main>
   )
 }

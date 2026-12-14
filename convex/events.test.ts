@@ -65,7 +65,7 @@ describe('приглашение и регистрация', () => {
     expect(await t.query(api.events.getByInvite, { invite, now: Date.now() })).toEqual({
       kind: 'unavailable', reason: 'full',
     })
-    expect(await t.mutation(api.events.join, { invite, name: 'Третий', wishes: [], now: Date.now() })).toEqual({
+    expect(await t.mutation(api.events.join, { invite, name: 'Третий', wishes: [], now: Date.now(), requestId: crypto.randomUUID() })).toEqual({
       ok: false, reason: 'full',
     })
   })
@@ -76,7 +76,7 @@ describe('приглашение и регистрация', () => {
     expect(await t.query(api.events.getByInvite, { invite, now: Date.now() })).toEqual({
       kind: 'unavailable', reason: 'closed',
     })
-    expect(await t.mutation(api.events.join, { invite, name: 'Опоздавший', wishes: [], now: Date.now() })).toEqual({
+    expect(await t.mutation(api.events.join, { invite, name: 'Опоздавший', wishes: [], now: Date.now(), requestId: crypto.randomUUID() })).toEqual({
       ok: false, reason: 'closed',
     })
   })
@@ -84,7 +84,7 @@ describe('приглашение и регистрация', () => {
   it('пустое имя отклоняется', async () => {
     const t = createTest()
     const { invite } = await seedEvent(t)
-    expect(await t.mutation(api.events.join, { invite, name: '   ', wishes: [], now: Date.now() })).toEqual({
+    expect(await t.mutation(api.events.join, { invite, name: '   ', wishes: [], now: Date.now(), requestId: crypto.randomUUID() })).toEqual({
       ok: false, reason: 'invalid',
     })
   })
@@ -310,7 +310,7 @@ describe('приватность данных', () => {
   it('админ-запросы без валидного токена запрещены', async () => {
     const t = createTest()
     const { eventId } = await seedEvent(t)
-    await expect(t.query(api.admin.listEvents, { token: 'wrong-token' })).rejects.toThrow('unauthorized')
+    await expect(t.query(api.admin.listEvents, { token: 'wrong-token', paginationOpts: { numItems: 25, cursor: null } })).rejects.toThrow('unauthorized')
     await expect(t.query(api.admin.eventDetail, { token: 'wrong-token', eventId, now: Date.now() })).rejects.toThrow('unauthorized')
   })
 })
@@ -325,6 +325,45 @@ describe('восстановление доступа', () => {
     expect(found.eventId).toBe(eventId)
     const state = await t.query(api.events.myState, { eventId: found.eventId, key: found.key, now: Date.now() })
     expect(state.kind).toBe('ok')
+  })
+
+  it('личный код допускает регистр и пробелы между группами', async () => {
+    const t = createTest()
+    const { keys, eventId } = await seedEvent(t, { people: 1 })
+    const variant = keys[0].toLowerCase().replaceAll('-', ' ')
+    const found = await t.mutation(api.events.recover, { key: variant, now: Date.now() })
+    expect(found).toMatchObject({ ok: true, eventId })
+  })
+
+  it('принимает сохранённые коды прежнего формата', async () => {
+    const t = createTest()
+    const { eventId, keys } = await seedEvent(t, { people: 1 })
+    const person = await t.run(ctx => ctx.db.query('participants').withIndex('by_key', q => q.eq('key', keys[0])).unique())
+    await t.run(ctx => ctx.db.patch(person!._id, { key: 'santa-legacycode01' }))
+    expect(await t.mutation(api.events.recover, { key: 'SANTA-LEGACYCODE01', now: Date.now() })).toMatchObject({ ok: true, eventId })
+  })
+
+  it('просроченный личный код не авторизует состояние участника', async () => {
+    const t = createTest()
+    const { eventId, keys } = await seedEvent(t, { people: 1 })
+    const person = await t.run(ctx => ctx.db.query('participants').withIndex('by_key', q => q.eq('key', keys[0])).unique())
+    await t.run(ctx => ctx.db.patch(person!._id, { expires: Date.now() - 1, expired: undefined }))
+    await t.mutation(internal.events.processExpirations, { now: Date.now() })
+    expect(await t.query(api.events.myState, { eventId, key: keys[0], now: Date.now() - 181 * DAY })).toEqual({ kind: 'invalid' })
+  })
+
+  it('повтор join с тем же случайным requestId возвращает только свой исходный ключ', async () => {
+    const t = createTest()
+    const { invite } = await seedEvent(t, { capacity: 2 })
+    const requestId = crypto.randomUUID()
+    const first = await t.mutation(api.events.join, { invite, name: 'Победитель', wishes: [], now: Date.now(), requestId })
+    const competitor = await t.mutation(api.events.join, { invite, name: 'Последнее место', wishes: [], now: Date.now(), requestId: crypto.randomUUID() })
+    expect(competitor.ok).toBe(true)
+    const second = await t.mutation(api.events.join, { invite, name: 'Победитель', wishes: [], now: Date.now(), requestId })
+    expect(second).toEqual(first)
+    const event = await t.run(ctx => ctx.db.query('events').withIndex('by_invite', q => q.eq('invite', invite)).unique())
+    expect(event?.peopleCount).toBe(2)
+    expect(await t.run(ctx => ctx.db.query('participants').withIndex('by_event', q => q.eq('eventId', event!._id)).take(10))).toHaveLength(2)
   })
 
   it('неизвестный и пустой ключи → invalid', async () => {

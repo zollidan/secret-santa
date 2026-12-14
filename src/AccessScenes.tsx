@@ -4,23 +4,25 @@ import { Link } from 'react-router-dom'
 import { Action, Scene, SceneHeading } from './SceneKit'
 import type { Unavailable } from '../convex/santa'
 
-export function Recover({ initialKey, recover }: { initialKey: string; recover: (key: string) => Promise<'invalid' | 'expired' | void> }) {
+export function Recover({ initialKey, recover }: { initialKey: string; recover: (key: string) => Promise<'invalid' | 'expired' | 'server' | void> }) {
   const [value, setValue] = useState(initialKey)
-  const [reason, setReason] = useState<'invalid' | 'expired'>()
+  const [reason, setReason] = useState<'invalid' | 'expired' | 'server'>()
+  const [loading, setLoading] = useState(false)
   return <Scene number="11" title="" tone="mission" back={{ label: 'К приглашению', href: '/' }}>
     <div className="utility-layout">
-      <SceneHeading title="Вернуться в игру" eyebrow="Восстановление доступа" note="Введи личный ключ из ссылки, которую сохранил после регистрации." />
+      <SceneHeading title="С возвращением!" eyebrow="Вход участника" note="Введи личный код, который получил после регистрации." />
       <form className="letter-form form-grid" noValidate onSubmit={async event => {
         event.preventDefault()
-        setReason((await recover(value)) || undefined)
+        setLoading(true)
+        try { setReason((await recover(value)) || undefined) } finally { setLoading(false) }
       }}>
         <KeyRound size={32} aria-hidden="true" />
-        <label htmlFor="recovery-key">Личный ключ</label>
+        <label htmlFor="recovery-key">Твой личный код</label>
         <input id="recovery-key" autoComplete="off" autoCapitalize="none" spellCheck={false} required value={value}
-          onChange={event => { setValue(event.target.value); setReason(undefined) }} placeholder="santa-…" aria-invalid={!!reason}
+          onChange={event => { setValue(event.target.value); setReason(undefined) }} placeholder="ABCDE-…" aria-invalid={!!reason}
           aria-describedby={reason ? 'recover-error' : undefined} />
-        {reason && <p id="recover-error" className="form-error" role="alert">{reason === 'expired' ? 'Срок действия ключа истёк. Свяжись с организатором.' : 'Ключ не найден. Проверь, что скопировал его целиком.'}</p>}
-        <Action type="submit">Восстановить доступ</Action>
+        {reason && <p id="recover-error" className="form-error" role="alert">{reason === 'expired' ? 'Срок действия кода истёк. Свяжись с организатором.' : reason === 'server' ? 'Сервер временно недоступен. Попробуй ещё раз.' : 'Код не найден. Проверь, что скопировал его целиком.'}</p>}
+        <Action type="submit" disabled={loading}>{loading ? 'Проверяем код…' : 'Войти в игру'}</Action>
       </form>
     </div>
   </Scene>
@@ -28,7 +30,7 @@ export function Recover({ initialKey, recover }: { initialKey: string; recover: 
 
 const unavailableCopy: Record<Unavailable, [string, string, string]> = {
   invalid: ['Ссылка не найдена', 'Проверь, что открыл приглашение целиком, или попроси организатора прислать его ещё раз.', 'Неверное приглашение'],
-  closed: ['Регистрация закрыта', 'Новые участники больше не могут присоединиться. Если ты уже в игре, используй личную ссылку или ключ.', 'Приглашение закрыто'],
+  closed: ['Регистрация закрыта', 'Новые участники больше не могут присоединиться. Если ты уже в игре, войди по личному коду.', 'Приглашение закрыто'],
   deleted: ['Событие недоступно', 'Этот обмен больше недоступен. Уточни у организатора, есть ли новое приглашение.', 'Событие недоступно'],
   full: ['Все места заняты', 'Достигнут лимит участников. Организатор может увеличить число мест, если обмен ещё открыт.', 'Нет свободных мест'],
 }

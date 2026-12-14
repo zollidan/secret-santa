@@ -52,10 +52,15 @@ export default defineSchema({
     ),
     key: v.string(),
     expires: v.number(),
+    expired: v.optional(v.boolean()),
+    joinRequestId: v.optional(v.string()),
     notifications: v.boolean(),
   })
     .index('by_event', ['eventId'])
-    .index('by_key', ['key']),
+    .index('by_key', ['key'])
+    .index('by_join_request', ['joinRequestId'])
+    .index('by_expires', ['expires'])
+    .index('by_expired_and_expires', ['expired', 'expires']),
 
   // Жеребьёвка хранится один раз и не пересчитывается:
   // ровно одна пара на дарителя (индекс by_event_and_giver).
@@ -73,10 +78,32 @@ export default defineSchema({
     fromId: v.id('participants'),
     toId: v.id('participants'),
   })
-    .index('by_event', ['eventId']),
+    .index('by_event', ['eventId'])
+    .index('by_event_from_to', ['eventId', 'fromId', 'toId']),
 
   adminTokens: defineTable({
     token: v.string(),
     expiresAt: v.number(),
-  }).index('by_token', ['token']),
+    generation: v.optional(v.number()),
+    passwordDigest: v.optional(v.string()),
+  }).index('by_token', ['token']).index('by_expiry', ['expiresAt']),
+
+  adminAuthState: defineTable({
+    key: v.string(),
+    generation: v.number(),
+    passwordDigest: v.optional(v.string()),
+  }).index('by_key', ['key']),
+
+  adminLoginLimits: defineTable({
+    key: v.string(),
+    failures: v.number(),
+    windowStartedAt: v.number(),
+    blockedUntil: v.number(),
+  }).index('by_key', ['key']),
+
+  expiryMigrations: defineTable({
+    key: v.string(),
+    cursor: v.union(v.string(), v.null()),
+    complete: v.boolean(),
+  }).index('by_key', ['key']),
 })

@@ -7,11 +7,22 @@ import {
   countdown,
   isSolvable,
   planDraw,
+  newKey,
   shuffle,
   validateAssignment,
   type DrawPerson,
   type Exclusion,
 } from '../convex/santa'
+
+describe('личный код', () => {
+  it('uses cryptographic entropy and excludes ambiguous characters', () => {
+    const key = newKey()
+    expect(key.replaceAll('-', '')).toMatch(/^[2-9A-HJ-NP-Z]{32}$/)
+    expect(key.split('-').slice(0, -1).every(part => part.length === 5)).toBe(true)
+    expect(key.split('-').at(-1)).toHaveLength(2)
+    expect(newKey()).not.toBe(key)
+  })
+})
 
 function people(count: number): DrawPerson[] {
   return Array.from({ length: count }, (_, i) => ({ id: `P${i + 1}` }))

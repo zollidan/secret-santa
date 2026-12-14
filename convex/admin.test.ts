@@ -4,8 +4,8 @@
  * управляет этапами и использует dev-симуляцию полного продакшн-процесса.
  */
 import { describe, expect, it } from 'vitest'
-import { api } from './_generated/api'
-import { ADMIN_CODE, adminToken, createTest, seedEvent, type TestApp } from './testHelpers.test-helper'
+import { api, internal } from './_generated/api'
+import { TEST_ADMIN_PASSWORD, adminToken, createTest, seedEvent, type TestApp } from './testHelpers.test-helper'
 
 async function peopleOf(t: TestApp, eventId: string) {
   return t.run(ctx =>
@@ -13,7 +13,27 @@ async function peopleOf(t: TestApp, eventId: string) {
   )
 }
 
+async function exclusionsOf(t: TestApp, token: string, eventId: string) {
+  const all = []
+  let cursor: string | null = null
+  for (;;) {
+    const result = await t.query(api.admin.listExclusions, {
+      token, eventId: eventId as never, paginationOpts: { numItems: 100, cursor },
+    })
+    all.push(...result.page)
+    if (result.isDone) return all
+    cursor = result.continueCursor
+  }
+}
+
 describe('вход организатора', () => {
+  it('отказывает во входе, если пароль не настроен на сервере', async () => {
+    const previous = process.env.ADMIN_PASSWORD
+    delete process.env.ADMIN_PASSWORD
+    try { expect(await createTest().mutation(api.admin.login, { code: 'anything' })).toEqual({ ok: false }) }
+    finally { if (previous !== undefined) process.env.ADMIN_PASSWORD = previous }
+  })
+
   it('неверный код отклоняется', async () => {
     const t = createTest()
     expect(await t.mutation(api.admin.login, { code: 'не-код' })).toEqual({ ok: false })
@@ -22,20 +42,117 @@ describe('вход организатора', () => {
   it('верный код выдаёт токен, сессия работает и закрывается', async () => {
     const t = createTest()
     await seedEvent(t)
-    const login = await t.mutation(api.admin.login, { code: ADMIN_CODE })
+    process.env.ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
+    const login = await t.mutation(api.admin.login, { code: TEST_ADMIN_PASSWORD })
     expect(login.ok).toBe(true)
     if (!login.ok) return
-    const events = await t.query(api.admin.listEvents, { token: login.token })
-    expect(events).toHaveLength(1)
+    const events = await t.query(api.admin.listEvents, { token: login.token, paginationOpts: { numItems: 25, cursor: null } })
+    expect(events.page).toHaveLength(1)
     await t.mutation(api.admin.logout, { token: login.token })
-    await expect(t.query(api.admin.listEvents, { token: login.token })).rejects.toThrow('unauthorized')
+    await expect(t.query(api.admin.listEvents, { token: login.token, paginationOpts: { numItems: 25, cursor: null } })).rejects.toThrow('unauthorized')
   })
 
   it('просроченный токен запрещён', async () => {
     const t = createTest()
     await seedEvent(t)
-    await t.run(ctx => ctx.db.insert('adminTokens', { token: 'старый-токен', expiresAt: Date.now() - 1 }))
-    await expect(t.query(api.admin.listEvents, { token: 'старый-токен' })).rejects.toThrow('unauthorized')
+    const authState = await t.run(ctx => ctx.db.query('adminAuthState').withIndex('by_key', q => q.eq('key', 'global')).unique())
+    await t.run(ctx => ctx.db.insert('adminTokens', { token: 'старый-токен', expiresAt: Date.now() - 1, generation: authState!.generation }))
+    await t.mutation(internal.events.processExpirations, { now: Date.now() })
+    await expect(t.query(api.admin.listEvents, { token: 'старый-токен', paginationOpts: { numItems: 25, cursor: null } })).rejects.toThrow('unauthorized')
+  })
+
+  it('ограничивает последовательные неверные попытки', async () => {
+    const t = createTest()
+    process.env.ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
+    for (let i = 0; i < 10; i++) await t.mutation(api.admin.login, { code: 'wrong' })
+    expect(await t.mutation(api.admin.login, { code: TEST_ADMIN_PASSWORD })).toEqual({ ok: false })
+  })
+
+  it('не отзывает независимые сессии, если пароль не менялся', async () => {
+    const t = createTest()
+    process.env.ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
+    const first = await t.mutation(api.admin.login, { code: TEST_ADMIN_PASSWORD })
+    const second = await t.mutation(api.admin.login, { code: TEST_ADMIN_PASSWORD })
+    expect(first.ok && second.ok).toBe(true)
+    if (first.ok && second.ok) {
+      expect(await t.query(api.admin.listEvents, { token: first.token, paginationOpts: { numItems: 25, cursor: null } })).toBeDefined()
+      expect(await t.query(api.admin.listEvents, { token: second.token, paginationOpts: { numItems: 25, cursor: null } })).toBeDefined()
+    }
+  })
+
+  it('сразу отзывает сессии после ротации пароля, не дожидаясь нового входа', async () => {
+    const t = createTest()
+    process.env.ADMIN_PASSWORD = 'first-password'
+    const first = await t.mutation(api.admin.login, { code: 'first-password' })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    process.env.ADMIN_PASSWORD = 'rotated-password'
+    await expect(t.query(api.admin.listEvents, { token: first.token, paginationOpts: { numItems: 25, cursor: null } })).rejects.toThrow('unauthorized')
+  })
+
+  it('отзывает сессии сразу после удаления пароля из окружения', async () => {
+    const t = createTest()
+    process.env.ADMIN_PASSWORD = 'first-password'
+    const first = await t.mutation(api.admin.login, { code: 'first-password' })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    delete process.env.ADMIN_PASSWORD
+    await expect(t.query(api.admin.listEvents, { token: first.token, paginationOpts: { numItems: 25, cursor: null } })).rejects.toThrow('unauthorized')
+  })
+
+  it('удаляет событие вместе со связанными данными и отзывает доступы', async () => {
+    const t = createTest()
+    process.env.ADMIN_PASSWORD = TEST_ADMIN_PASSWORD
+    const { token, eventId, invite, keys } = await seedEvent(t, { people: 2 })
+    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    expect(await t.mutation(api.admin.deleteEvent, { token, eventId, confirmationName: event!.name })).toEqual({ ok: true })
+    await t.finishAllScheduledFunctions(() => {}, 10)
+    expect(await t.query(api.events.getByInvite, { invite, now: Date.now() })).toEqual({ kind: 'unavailable', reason: 'invalid' })
+    expect(await t.mutation(api.events.recover, { key: keys[0], now: Date.now() })).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('отказывает при неверном или устаревшем подтверждении названия', async () => {
+    const t = createTest()
+    const { token, eventId } = await seedEvent(t)
+    expect(await t.mutation(api.admin.deleteEvent, { token, eventId, confirmationName: 'другое' })).toEqual({ ok: false })
+    await t.run(ctx => ctx.db.patch(eventId as never, { name: 'Новое название' }))
+    expect(await t.mutation(api.admin.deleteEvent, { token, eventId, confirmationName: 'Тестовый обмен' })).toEqual({ ok: false })
+    expect(await t.run(ctx => ctx.db.get(eventId as never))).not.toBeNull()
+  })
+
+  it('удаляет все исключения, в том числе за пределами первого batch', async () => {
+    const t = createTest()
+    const { token, eventId } = await seedEvent(t, { people: 2 })
+    const [from, to] = await peopleOf(t, eventId)
+    await t.run(async ctx => {
+      for (let i = 0; i < 225; i++) {
+        await ctx.db.insert('exclusions', { eventId: eventId as never, fromId: from._id, toId: to._id })
+      }
+    })
+    expect(await exclusionsOf(t, token, eventId)).toHaveLength(225)
+    const event = await t.run(ctx => ctx.db.get(eventId as never))
+    expect(await t.mutation(api.admin.deleteEvent, { token, eventId, confirmationName: event!.name })).toEqual({ ok: true })
+    await t.finishAllScheduledFunctions(() => {}, 10)
+    expect(await t.run(ctx => ctx.db.query('exclusions').withIndex('by_event', q => q.eq('eventId', eventId as never)).take(250))).toHaveLength(0)
+  })
+
+  it('пагинирует весь список событий без обрезания после 50', async () => {
+    const t = createTest()
+    const token = await adminToken(t)
+    await t.run(async ctx => {
+      for (let i = 0; i < 57; i++) {
+        await ctx.db.insert('events', {
+          invite: `page-${i}`, name: `Событие ${i}`, rules: 'Правила', budget: 2000,
+          deadline: Date.now() + 10_000, exchange: Date.now() + 20_000, capacity: 10,
+          peopleCount: 0, status: 'REGISTRATION',
+        })
+      }
+    })
+    const first = await t.query(api.admin.listEvents, { token, paginationOpts: { numItems: 25, cursor: null } })
+    const second = await t.query(api.admin.listEvents, { token, paginationOpts: { numItems: 25, cursor: first.continueCursor } })
+    const third = await t.query(api.admin.listEvents, { token, paginationOpts: { numItems: 25, cursor: second.continueCursor } })
+    expect(first.page.length + second.page.length + third.page.length).toBe(57)
+    expect(third.isDone).toBe(true)
   })
 })
 
@@ -88,8 +205,8 @@ describe('админ видит этап и то, кто кому выпал', (
     await t.run(ctx => ctx.db.patch(eventId as never, { unavailable: true }))
     expect(await t.query(api.admin.eventDetail, { token, eventId, now: Date.now() })).toBeNull()
     expect(await t.query(api.events.getByInvite, { invite, now: Date.now() })).toEqual({ kind: 'unavailable', reason: 'deleted' })
-    const events = await t.query(api.admin.listEvents, { token })
-    expect(events).toHaveLength(0)
+    const events = await t.query(api.admin.listEvents, { token, paginationOpts: { numItems: 25, cursor: null } })
+    expect(events.page).toHaveLength(0)
   })
 })
 
@@ -183,8 +300,9 @@ describe('этапы события', () => {
 describe('исключения (чёрные списки)', () => {
   it('валидация: себе, чужому, дублю', async () => {
     const t = createTest()
-    const { token, eventId } = await seedEvent(t, { people: 3 })
+    const { eventId } = await seedEvent(t, { people: 3 })
     const foreign = await seedEvent(t, { people: 1 })
+    const token = await adminToken(t)
     const people = await peopleOf(t, eventId)
     const [a, b] = people
     const foreignPerson = (await peopleOf(t, foreign.eventId))[0]
@@ -223,7 +341,7 @@ describe('исключения (чёрные списки)', () => {
     const detail = await t.query(api.admin.eventDetail, { token, eventId, now: Date.now() })
     expect(detail?.drawError).toBe('unsolvable')
 
-    for (const exclusion of detail?.exclusions ?? []) {
+    for (const exclusion of await exclusionsOf(t, token, eventId)) {
       await t.mutation(api.admin.removeExclusion, { token, eventId, exclusionId: exclusion.id })
     }
     expect(await t.mutation(api.admin.draw, { token, eventId })).toEqual({ ok: true, already: false })

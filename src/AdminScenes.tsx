@@ -1,14 +1,14 @@
-import { Component, useId, useState, type FormEvent, type ReactNode } from 'react'
-import { useMutation, useQuery } from 'convex/react'
+import { Component, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useMutation, usePaginatedQuery, useQuery } from 'convex/react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CalendarDays, Gift, LockKeyhole, Users } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
 import { Action, Confirm, CopyField, Scene, SceneHeading } from './SceneKit'
-import { clearAdminToken, invitationUrl } from './api'
+import { clearAdminToken, invitationUrl, setAdminToken } from './api'
 import {
-  ADMIN_CODE, dateLabel, drawErrorMessages, eventStatus, money,
+  dateLabel, drawErrorMessages, eventStatus, money,
   type AdminEventDetail, type EventFields, type PublicEventInfo,
 } from '../convex/santa'
 
@@ -23,17 +23,19 @@ export function AdminLogin({ onLogin }: { onLogin: (result: { ok: true; token: s
       <SceneHeading title="Вход для организатора" eyebrow="Служебная почта" note="Создавай обмены, управляй списком участников и запускай жеребьёвку." />
       <form className="letter-form form-grid" onSubmit={async event => {
         event.preventDefault()
-        const result = await login({ code: code.trim() })
-        if (result.ok) onLogin(result)
-        else setError(true)
+        try {
+          const result = await login({ code: code.trim() })
+          if (result.ok) onLogin(result)
+          else setError(true)
+        } catch { setError(true) }
       }}>
         <LockKeyhole size={30} aria-hidden="true" />
-        <label htmlFor="admin-code">Код организатора</label>
-        <input id="admin-code" type="password" autoComplete="off" value={code}
+        <label htmlFor="admin-code">Пароль организатора</label>
+        <input id="admin-code" type="password" autoComplete="current-password" value={code}
           onChange={event => { setCode(event.target.value); setError(false) }}
           aria-invalid={error} aria-describedby="admin-code-hint" required />
-        <p id="admin-code-hint">Демо-код: <code>{ADMIN_CODE}</code></p>
-        {error && <p className="form-error" role="alert">Код не подошёл. Используй демо-код из подсказки.</p>}
+        <p id="admin-code-hint">Пароль задаётся организатором в настройках сервера.</p>
+        {error && <p className="form-error" role="alert">Не удалось войти. Проверь пароль или попробуй позже.</p>}
         <Action type="submit">Войти</Action>
       </form>
     </div>
@@ -44,7 +46,7 @@ export function AdminLogin({ onLogin }: { onLogin: (result: { ok: true; token: s
  * Скрытый админ-маршрут: если токен протух или отозван, бэкенд отклоняет
  * запросы — boundary возвращает форму входа. Кнопки в participant-UI нет.
  */
-export class AdminGate extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class AdminGate extends Component<{ children: ReactNode; onLogin: (token: string) => void }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
@@ -56,7 +58,8 @@ export class AdminGate extends Component<{ children: ReactNode }, { failed: bool
     if (this.state.failed) {
       return <AdminLogin onLogin={result => {
         if (result.ok) {
-          clearAdminToken()
+          setAdminToken(result.token)
+          this.props.onLogin(result.token)
           this.setState({ failed: false })
         }
       }} />
@@ -73,6 +76,44 @@ function localDate(value: number) {
 function dateNote(value: string) {
   const ms = new Date(value).getTime()
   return Number.isFinite(ms) ? dateLabel(ms, true) : ''
+}
+
+function DeleteEventDialog({ name, onDelete }: { name: string; onDelete: () => Promise<boolean> }) {
+  const [typed, setTyped] = useState('')
+  const [open, setOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  function close() {
+    setOpen(false)
+    setTyped('')
+    setError('')
+  }
+  useEffect(() => {
+    if (open) dialog.current?.showModal()
+  }, [open])
+  return <>
+    <button type="button" className="minor-action" onClick={() => setOpen(true)}>Удалить событие</button>
+    {open && <dialog ref={dialog} className="confirm-paper" aria-labelledby="delete-event-title" onClose={close}>
+      <h2 id="delete-event-title">Удалить «{name}»?</h2>
+      <p>Будут удалены участники, личные коды и результаты жеребьёвки. Это действие нельзя отменить.</p>
+      <label htmlFor="delete-event-confirm">Введи название события для подтверждения</label>
+      <input id="delete-event-confirm" value={typed} onChange={event => setTyped(event.target.value)} />
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <div className="action-row">
+        <button type="button" className="minor-action" onClick={close}>Отмена</button>
+        <button type="button" className="minor-action" disabled={typed !== name || deleting} onClick={async () => {
+          setDeleting(true)
+          setError('')
+          try {
+            const deleted = await onDelete()
+            if (!deleted) setError('Название изменилось или событие уже удалено. Закрой окно и подтверди актуальное название.')
+          } catch { setError('Не удалось удалить событие. Проверь соединение и попробуй снова.') }
+          finally { setDeleting(false) }
+        }}>{deleting ? 'Удаляем…' : 'Удалить'}</button>
+      </div>
+    </dialog>}
+  </>
 }
 
 function EventForm({ event, save, now }: { event?: PublicEventInfo; save: (fields: EventFields) => Promise<boolean>; now: number }) {
@@ -147,7 +188,9 @@ export function DashboardHost({ token, eventId, now }: { token: string; eventId:
   const navigate = useNavigate()
   const location = useLocation()
   const logout = useMutation(api.admin.logout)
-  const events = useQuery(api.admin.listEvents, { token })
+  const { results: events, loadMore, status: pageStatus } = usePaginatedQuery(
+    api.admin.listEvents, { token }, { initialNumItems: 25 },
+  )
   // Keep the subscription stable while the UI clock ticks. Replacing the query
   // every second briefly returns undefined and unmounts the entire dashboard.
   const [queryNow] = useState(Date.now)
@@ -168,6 +211,7 @@ export function DashboardHost({ token, eventId, now }: { token: string; eventId:
     event: { ...detail.event, status: eventStatus(detail.event, now) },
   }
   return <Dashboard detail={currentDetail} events={events} token={token} now={now}
+    loadMoreEvents={loadMore} hasMoreEvents={pageStatus === 'CanLoadMore'}
     created={location.state?.created === true}
     onLogout={async () => {
       await logout({ token }).catch(() => undefined)
@@ -176,8 +220,9 @@ export function DashboardHost({ token, eventId, now }: { token: string; eventId:
     }} />
 }
 
-function Dashboard({ detail, events, token, now, created, onLogout }: {
-  detail: AdminEventDetail; events: { id: string; name: string }[]; token: string; now: number
+function Dashboard({ detail, events, token, now, created, onLogout, loadMoreEvents, hasMoreEvents }: {
+  detail: AdminEventDetail; events: { id: string; name: string; status: string; exchange: number; peopleCount: number; capacity: number }[]; token: string; now: number
+  loadMoreEvents: (numItems: number) => void; hasMoreEvents: boolean
   created: boolean; onLogout: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -196,6 +241,11 @@ function Dashboard({ detail, events, token, now, created, onLogout }: {
   const devCloseNow = useMutation(api.admin.devCloseNow)
   const devAddTestPeople = useMutation(api.admin.devAddTestPeople)
   const devResetDraw = useMutation(api.admin.devResetDraw)
+  const deleteEvent = useMutation(api.admin.deleteEvent)
+  const { results: exclusions, loadMore: loadMoreExclusions, status: exclusionsStatus } = usePaginatedQuery(
+    api.admin.listExclusions, { token, eventId: detail.event.id as Id<'events'> }, { initialNumItems: 100 },
+  )
+  const navigate = useNavigate()
 
   const event = detail.event
   const status = event.status
@@ -209,6 +259,11 @@ function Dashboard({ detail, events, token, now, created, onLogout }: {
       <div className="action-row">
         <a href="/admin/new" className="minor-action">Создать событие</a>
         <button type="button" className="minor-action" onClick={() => setEditing(!editing)}>Настройки</button>
+        <DeleteEventDialog name={event.name} onDelete={async () => {
+          const result = await deleteEvent({ token, eventId, confirmationName: event.name })
+          if (result.ok) navigate('/admin', { replace: true })
+          return result.ok
+        }} />
         {before && (status === 'REGISTRATION'
           ? <button type="button" className="minor-action" onClick={() => { void closeRegistration({ token, eventId }) }}>Закрыть регистрацию</button>
           : <button type="button" className="minor-action" onClick={() => { void reopenRegistration({ token, eventId }) }} disabled={event.deadline <= now}>Открыть регистрацию</button>)}
@@ -216,10 +271,12 @@ function Dashboard({ detail, events, token, now, created, onLogout }: {
       </div>
     </div>
     {created && <p className="admin-notice" role="status">Событие создано. Приглашение готово.</p>}
-    {events.length > 1 && <nav className="event-tabs" aria-label="Обмены">
+    <nav className="event-tabs" aria-label="Все события">
+      <strong>Все события</strong>
       {events.map(item => <a href={`/admin/events/${item.id}`} key={item.id} className="minor-action"
-        aria-current={item.id === event.id ? 'page' : undefined}>{item.name}</a>)}
-    </nav>}
+        aria-current={item.id === event.id ? 'page' : undefined}>{item.name} · {stateLabels[item.status as keyof typeof stateLabels]} · {dateLabel(item.exchange, true)} · {item.peopleCount} участников</a>)}
+      {hasMoreEvents && <button type="button" className="minor-action" onClick={() => loadMoreEvents(25)}>Загрузить ещё события</button>}
+    </nav>
     <div className="admin-layout">
       <div className="admin-event">
         <h2 className="section-rule">О событии</h2>
@@ -263,13 +320,15 @@ function Dashboard({ detail, events, token, now, created, onLogout }: {
               <button type="submit" className="minor-action">Запретить</button>
             </form>
             {exclusionError && <p className="form-error" role="alert">{exclusionError}</p>}
-            {detail.exclusions.length > 0 && <ul className="roster">
-              {detail.exclusions.map(exclusion => <li key={exclusion.id}>
+            {!!exclusions?.length && <ul className="roster">
+              {exclusions.map(exclusion => <li key={exclusion.id}>
                 <div><strong>{exclusion.fromName}</strong><p>не дарит <strong>{exclusion.toName}</strong></p></div>
                 <button type="button" className="minor-action" aria-label={`Снять запрет: ${exclusion.fromName} → ${exclusion.toName}`}
                   onClick={() => { void removeExclusion({ token, eventId, exclusionId: exclusion.id as Id<'exclusions'> }) }}>Снять</button>
               </li>)}
             </ul>}
+            {exclusionsStatus === 'CanLoadMore' && <button type="button" className="minor-action"
+              onClick={() => loadMoreExclusions(100)}>Показать ещё запретные пары</button>}
           </div>}
           <div className="admin-draw">
             <Confirm title="Запустить жеребьёвку?" description="Регистрация закроется. Каждому участнику достанется один получатель. Результат нельзя пересчитать."

@@ -327,6 +327,25 @@
   .event-dates { grid-template-columns: minmax(0, 1fr); }
 }
 
+.success-scene { z-index: 5; }
+.success-content { width: min(100% - 36px, 620px); margin: auto; display: grid; justify-items: center; gap: 18px; text-align: center; padding: 28px 0; }
+.success-content h1 { margin: 0; }
+.success-content > p { max-width: 42ch; }
+.success-envelope { position: relative; width: 110px; height: 74px; border-radius: 8px; background: #a52c4b; box-shadow: 0 15px 34px #301c3840; }
+.envelope-flap { position: absolute; inset: 0 0 auto; height: 48px; background: #d34c61; clip-path: polygon(0 0,100% 0,50% 100%); transform-origin: top; backface-visibility: hidden; }
+.envelope-letter { position: absolute; left: 40px; top: -25px; z-index: -1; display: grid; place-items: center; width: 30px; height: 46px; background: #fff7dc; color: #a52c4b; }
+.personal-code-card { display: grid; justify-items: center; gap: 10px; }
+.personal-code { width: min(100%, 440px); text-align: center; padding: 18px 14px; border: 1px dashed #7b4156; border-radius: 14px; font: 800 clamp(1rem, 3.5vw, 1.65rem)/1.4 ui-monospace, monospace; letter-spacing: .08em; color: #38233f; background: #fff7dc; }
+.personal-code-details { margin: 14px 0; }
+.personal-code-details summary { cursor: pointer; font-weight: 800; }
+.personal-code-details .copy-field { margin-top: 12px; }
+.success-poster { display: grid; align-items: center; min-height: 100%; }
+
+@media (max-width: 480px) {
+  .success-content { width: min(100% - 28px, 620px); gap: 12px; }
+  .personal-code { letter-spacing: .035em; padding: 12px 8px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .santa-app *, .santa-app *::before, .santa-app *::after { animation: none !important; transition: none !important; }
 }

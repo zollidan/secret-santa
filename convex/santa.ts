@@ -279,9 +279,6 @@ export const dateLabel = (value: number, year = false) =>
 export const DAY = 86_400_000
 export const KEY_TTL = 180 * DAY
 
-/** Демо-код организатора (в проде вынести в переменные окружения). */
-export const ADMIN_CODE = 'santa2026'
-
 /** Сообщения об ошибках жеребьёвки по коду. */
 export const drawErrorMessages: Record<DrawError, string> = {
   'too-few': 'Для жеребьёвки нужны хотя бы два участника.',
@@ -289,7 +286,20 @@ export const drawErrorMessages: Record<DrawError, string> = {
   'no-cycle': 'Не удалось построить единый цикл: ослабьте исключения и запустите жеребьёвку заново.',
 }
 
-/** Личный ключ участника для восстановления доступа. */
+/** Удобочитаемый криптостойкий личный код участника. */
 export function newKey(): string {
-  return `santa-${crypto.randomUUID().slice(0, 13)}`
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const bytes = crypto.getRandomValues(new Uint8Array(20))
+  let buffer = 0
+  let bits = 0
+  let value = ''
+  for (const byte of bytes) {
+    buffer = (buffer << 8) | byte
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      value += alphabet[(buffer >> bits) & 31]
+    }
+  }
+  return value.match(/.{1,5}/g)!.join('-')
 }
