@@ -235,7 +235,7 @@ export default function Onboarding({ event, onJoin, onContinue, initial = 0, ini
               <motion.span className="envelope-flap" initial={still ? false : { rotateX: 0 }}
                 animate={{ rotateX: -165 }} transition={still ? { duration: 0 } : { duration: .55, ease: [.22, 1, .36, 1], delay: .12 }} />
               <motion.span className="envelope-letter" initial={still ? false : { y: 0 }}
-                animate={{ y: -25 }} transition={still ? { duration: 0 } : { duration: .48, ease: [.22, 1, .36, 1], delay: .3 }}>✦</motion.span>
+                animate={{ y: -30 }} transition={still ? { duration: 0 } : { duration: .48, ease: [.22, 1, .36, 1], delay: .3 }}>✦</motion.span>
             </motion.div>
             <p className="postal-kicker">Личное письмо</p>
             <h1 id="join-success-title" ref={successHeading} tabIndex={-1}>Ты в игре!</h1>
