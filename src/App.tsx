@@ -264,13 +264,13 @@ function AdminIndex({ token }: { token: string }) {
   const navigate = useNavigate()
   const { results: events, status, loadMore } = usePaginatedQuery(api.admin.listEvents, { token }, { initialNumItems: 25 })
   useEffect(() => {
-    if (events === undefined) return
-    if (!events.length && status === 'CanLoadMore') {
+    if (events.length) {
+      navigate(`/admin/events/${events[0].id}`, { replace: true })
+    } else if (status === 'CanLoadMore') {
       loadMore(25)
-      return
+    } else if (status === 'Exhausted') {
+      navigate('/admin/new', { replace: true })
     }
-    if (events.length) navigate(`/admin/events/${events[0].id}`, { replace: true })
-    else navigate('/admin/new', { replace: true })
   }, [events, loadMore, navigate, status])
   return <LoadingScene />
 }
